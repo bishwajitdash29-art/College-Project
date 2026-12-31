@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Open Campus Portal</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <div class="brand">Open<span>Campus</span></div>
+      <nav class="nav-links" aria-label="Main navigation">
+        <button class="nav-btn active" data-tab="home">Home</button>
+        <button class="nav-btn" data-tab="doubts">Doubts</button>
+        <button class="nav-btn" data-tab="elections">Senate Elections</button>
+        <button class="nav-btn" data-tab="feedback">Subject Feedback</button>
+      </nav>
+      <div id="authArea" class="auth-area"></div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <!-- HOME TAB -->
+    <section id="tab-home" class="tab-panel active">
+      <div class="hero card">
+        <h1>Welcome to Open Campus</h1>
+        <p>
+          One unified portal for students and professors to collaborate on academic doubts,
+          run transparent student senate elections, and share honest subject feedback.
+        </p>
+        <div class="hero-actions" id="heroActions">
+          <button class="btn btn-primary" onclick="openAuthModal('register')">Create Account</button>
+          <button class="btn btn-secondary" onclick="openAuthModal('login')">Sign In</button>
+        </div>
+      </div>
+
+      <div class="stats-grid" id="statsGrid">
+        <div class="stat card"><h3 id="statMembers">0</h3><p>Registered Members</p></div>
+        <div class="stat card"><h3 id="statDoubts">0</h3><p>Open Doubts</p></div>
+        <div class="stat card"><h3 id="statElections">0</h3><p>Active Senate Polls</p></div>
+        <div class="stat card"><h3 id="statFeedback">0</h3><p>Feedback Submitted</p></div>
+      </div>
+
+      <div class="card">
+        <h2>Campus Guidelines</h2>
+        <ul class="info-list">
+          <li><strong>Students:</strong> Post subject doubts, vote once per senate election position, and submit course feedback (anonymous option included).</li>
+          <li><strong>Professors:</strong> Answer and resolve student doubts, create senate election polls, and review subject feedback summaries.</li>
+          <li><strong>Fair Voting:</strong> Double voting is blocked automatically at the database level.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- DOUBTS TAB -->
+    <section id="tab-doubts" class="tab-panel">
+      <div class="section-header">
+        <h2>Doubts Forum</h2>
+      </div>
+
+      <form id="doubtForm" class="card form-card hidden">
+        <h3>Ask a New Doubt</h3>
+        <div class="form-row">
+          <input type="text" id="doubtSubject" placeholder="Subject (e.g. Data Structures)" required />
+          <input type="text" id="doubtTitle" placeholder="Short title" required />
+        </div>
+        <textarea id="doubtBody" rows="3" placeholder="Explain your doubt clearly..." required></textarea>
+        <button type="submit" class="btn btn-primary">Post Doubt</button>
+      </form>
+
+      <div id="doubtsList" class="stack"></div>
+    </section>
+
+    <!-- ELECTIONS TAB -->
+    <section id="tab-elections" class="tab-panel">
+      <div class="section-header">
+        <h2>Student Senate Elections</h2>
+      </div>
+
+      <form id="electionForm" class="card form-card hidden">
+        <h3>Create Election Position (Professor Only)</h3>
+        <input type="text" id="electionTitle" placeholder="Position (e.g. Senate President)" required />
+        <input type="text" id="electionDesc" placeholder="Short description (optional)" />
+        <input
+          type="text"
+          id="electionCandidates"
+          placeholder="Candidate names separated by commas (e.g. Aarav, Priya, Rahul)"
+          required
+        />
+        <button type="submit" class="btn btn-primary">Launch Election</button>
+      </form>
+
+      <div id="electionsList" class="stack"></div>
+    </section>
+
+    <!-- FEEDBACK TAB -->
+    <section id="tab-feedback" class="tab-panel">
+      <div class="section-header">
+        <h2>Subject Feedback System</h2>
+      </div>
+
+      <form id="feedbackForm" class="card form-card hidden">
+        <h3>Submit Subject Feedback (Student Only)</h3>
+        <div class="form-row">
+          <input type="text" id="fbSubject" placeholder="Subject name (e.g. Operating Systems)" required />
+          <select id="fbRating" required>
+            <option value="5">5 - Excellent</option>
+            <option value="4">4 - Good</option>
+            <option value="3">3 - Average</option>
+            <option value="2">2 - Needs Improvement</option>
+            <option value="1">1 - Poor</option>
+          </select>
+        </div>
+        <textarea id="fbComment" rows="3" placeholder="Share constructive feedback..." required></textarea>
+        <label class="checkbox-label">
+          <input type="checkbox" id="fbAnon" checked />
+          Submit anonymously
+        </label>
+        <button type="submit" class="btn btn-primary">Submit Feedback</button>
+      </form>
+
+      <div class="card">
+        <h3>Average Ratings by Subject</h3>
+        <div id="feedbackSummary" class="summary-grid"></div>
+      </div>
+
+      <div id="feedbackList" class="stack"></div>
+    </section>
+  </main>
+
+  <!-- AUTH MODAL -->
+  <div id="authModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <button class="modal-close" onclick="closeAuthModal()" aria-label="Close">×</button>
+      <h2 id="authModalTitle">Sign In</h2>
+
+      <form id="authForm" class="stack">
+        <div id="registerFields" class="stack hidden">
+          <input type="text" id="authName" placeholder="Full Name" />
+          <input type="text" id="authDept" placeholder="Department (e.g. Computer Science)" />
+          <select id="authRole">
+            <option value="student">Student</option>
+            <option value="professor">Professor</option>
+          </select>
+        </div>
+        <input type="email" id="authEmail" placeholder="Campus Email" required />
+        <input type="password" id="authPassword" placeholder="Password (min 6 chars)" required />
+        <button type="submit" class="btn btn-primary" id="authSubmitBtn">Sign In</button>
+      </form>
+
+      <p class="modal-switch">
+        <span id="authSwitchText">New here?</span>
+        <button class="link-btn" id="authSwitchBtn" type="button">Create an account</button>
+      </p>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

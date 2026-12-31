@@ -1,0 +1,411 @@
+const express = require('express');
+const session = require('express-session');
+const bcrypt = require('bcryptjs');
+const { DatabaseSync } = require('node:sqlite');
+const path = require('path');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'campus.db');
+
+// --- Database Setup ---
+const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA foreign_keys = ON;');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT CHECK(role IN ('student', 'professor')) NOT NULL,
+    department TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS doubts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    author_id INTEGER NOT NULL,
+    subject TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    resolved INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (author_id) REFERENCES users(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS doubt_answers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doubt_id INTEGER NOT NULL,
+    author_id INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (doubt_id) REFERENCES doubts(id) ON DELETE CASCADE,
+    FOREIGN KEY (author_id) REFERENCES users(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS election_positions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    created_by INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (created_by) REFERENCES users(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS candidates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    position_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    FOREIGN KEY (position_id) REFERENCES election_positions(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS votes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    position_id INTEGER NOT NULL,
+    candidate_id INTEGER NOT NULL,
+    voter_id INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(position_id, voter_id),
+    FOREIGN KEY (position_id) REFERENCES election_positions(id) ON DELETE CASCADE,
+    FOREIGN KEY (candidate_id) REFERENCES candidates(id) ON DELETE CASCADE,
+    FOREIGN KEY (voter_id) REFERENCES users(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    subject TEXT NOT NULL,
+    rating INTEGER CHECK(rating BETWEEN 1 AND 5) NOT NULL,
+    comment TEXT NOT NULL,
+    is_anonymous INTEGER DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (student_id) REFERENCES users(id)
+  );
+`);
+
+// --- Middleware ---
+app.use(express.json());
+app.use(
+  session({
+    secret: process.env.SESSION_SECRET || 'dev-change-this-secret-in-production',
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
+    },
+  })
+);
+app.use(express.static(path.join(__dirname, 'public')));
+
+function requireAuth(req, res, next) {
+  if (!req.session.user) {
+    return res.status(401).json({ error: 'Please log in first.' });
+  }
+  next();
+}
+
+function requireRole(role) {
+  return (req, res, next) => {
+    if (!req.session.user) {
+      return res.status(401).json({ error: 'Please log in first.' });
+    }
+    if (req.session.user.role !== role) {
+      return res.status(403).json({ error: `Only ${role}s can perform this action.` });
+    }
+    next();
+  };
+}
+
+// --- Auth Routes ---
+app.post('/api/auth/register', (req, res) => {
+  const { name, email, password, role, department } = req.body;
+  if (!name || !email || !password || !role || !department) {
+    return res.status(400).json({ error: 'All fields are required.' });
+  }
+  if (!['student', 'professor'].includes(role)) {
+    return res.status(400).json({ error: 'Invalid role.' });
+  }
+  if (password.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
+  if (existing) {
+    return res.status(409).json({ error: 'An account with this email already exists.' });
+  }
+
+  const passwordHash = bcrypt.hashSync(password, 10);
+  const result = db
+    .prepare(
+      'INSERT INTO users (name, email, password_hash, role, department) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run(name.trim(), normalizedEmail, passwordHash, role, department.trim());
+
+  const user = {
+    id: result.lastInsertRowid,
+    name: name.trim(),
+    email: normalizedEmail,
+    role,
+    department: department.trim(),
+  };
+  req.session.user = user;
+  res.status(201).json({ user });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { email, password } = req.body;
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password are required.' });
+  }
+
+  const row = db
+    .prepare('SELECT * FROM users WHERE email = ?')
+    .get(email.trim().toLowerCase());
+
+  if (!row || !bcrypt.compareSync(password, row.password_hash)) {
+    return res.status(401).json({ error: 'Invalid email or password.' });
+  }
+
+  const user = {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role,
+    department: row.department,
+  };
+  req.session.user = user;
+  res.json({ user });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  req.session.destroy(() => res.json({ ok: true }));
+});
+
+app.get('/api/auth/me', (req, res) => {
+  res.json({ user: req.session.user || null });
+});
+
+// --- Overview Route ---
+app.get('/api/overview', (req, res) => {
+  const members = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
+  const openDoubts = db.prepare('SELECT COUNT(*) AS count FROM doubts WHERE resolved = 0').get().count;
+  const elections = db.prepare('SELECT COUNT(*) AS count FROM election_positions').get().count;
+  const feedbackCount = db.prepare('SELECT COUNT(*) AS count FROM feedback').get().count;
+
+  res.json({ members, openDoubts, elections, feedbackCount });
+});
+
+// --- Doubts Routes ---
+app.get('/api/doubts', (req, res) => {
+  const doubts = db
+    .prepare(`
+      SELECT d.*, u.name AS author_name, u.role AS author_role
+      FROM doubts d
+      JOIN users u ON d.author_id = u.id
+      ORDER BY d.resolved ASC, d.created_at DESC
+    `)
+    .all();
+
+  const answerStmt = db.prepare(`
+    SELECT a.*, u.name AS author_name, u.role AS author_role
+    FROM doubt_answers a
+    JOIN users u ON a.author_id = u.id
+    WHERE a.doubt_id = ?
+    ORDER BY a.created_at ASC
+  `);
+
+  const result = doubts.map((d) => ({
+    ...d,
+    answers: answerStmt.all(d.id),
+  }));
+
+  res.json(result);
+});
+
+app.post('/api/doubts', requireAuth, (req, res) => {
+  const { subject, title, body } = req.body;
+  if (!subject || !title || !body) {
+    return res.status(400).json({ error: 'Subject, title, and details are required.' });
+  }
+  const info = db
+    .prepare('INSERT INTO doubts (author_id, subject, title, body) VALUES (?, ?, ?, ?)')
+    .run(req.session.user.id, subject.trim(), title.trim(), body.trim());
+
+  res.status(201).json({ id: info.lastInsertRowid });
+});
+
+app.post('/api/doubts/:id/answers', requireAuth, (req, res) => {
+  const { body } = req.body;
+  const doubtId = Number(req.params.id);
+  if (!body || !body.trim()) {
+    return res.status(400).json({ error: 'Answer cannot be empty.' });
+  }
+
+  const doubt = db.prepare('SELECT id FROM doubts WHERE id = ?').get(doubtId);
+  if (!doubt) {
+    return res.status(404).json({ error: 'Doubt not found.' });
+  }
+
+  db.prepare('INSERT INTO doubt_answers (doubt_id, author_id, body) VALUES (?, ?, ?)').run(
+    doubtId,
+    req.session.user.id,
+    body.trim()
+  );
+  res.status(201).json({ ok: true });
+});
+
+app.patch('/api/doubts/:id/resolve', requireAuth, (req, res) => {
+  const doubtId = Number(req.params.id);
+  const doubt = db.prepare('SELECT * FROM doubts WHERE id = ?').get(doubtId);
+  if (!doubt) {
+    return res.status(404).json({ error: 'Doubt not found.' });
+  }
+  if (req.session.user.role !== 'professor' && req.session.user.id !== doubt.author_id) {
+    return res.status(403).json({ error: 'Only the author or a professor can resolve this.' });
+  }
+  db.prepare('UPDATE doubts SET resolved = 1 WHERE id = ?').run(doubtId);
+  res.json({ ok: true });
+});
+
+// --- Senate Elections Routes ---
+app.get('/api/elections', (req, res) => {
+  const positions = db
+    .prepare(`
+      SELECT p.*, u.name AS creator_name
+      FROM election_positions p
+      JOIN users u ON p.created_by = u.id
+      ORDER BY p.created_at DESC
+    `)
+    .all();
+
+  const candidateStmt = db.prepare(`
+    SELECT c.id, c.name, COUNT(v.id) AS votes
+    FROM candidates c
+    LEFT JOIN votes v ON v.candidate_id = c.id
+    WHERE c.position_id = ?
+    GROUP BY c.id
+    ORDER BY votes DESC, c.name ASC
+  `);
+
+  const userId = req.session.user ? req.session.user.id : null;
+  const userVoteStmt = db.prepare(
+    'SELECT candidate_id FROM votes WHERE position_id = ? AND voter_id = ?'
+  );
+
+  const result = positions.map((p) => {
+    const candidates = candidateStmt.all(p.id);
+    const totalVotes = candidates.reduce((sum, c) => sum + c.votes, 0);
+    const myVote = userId ? userVoteStmt.get(p.id, userId) : null;
+    return {
+      ...p,
+      candidates,
+      totalVotes,
+      userVotedCandidateId: myVote ? myVote.candidate_id : null,
+    };
+  });
+
+  res.json(result);
+});
+
+app.post('/api/elections', requireRole('professor'), (req, res) => {
+  const { title, description, candidates } = req.body;
+  const cleanCandidates = Array.isArray(candidates)
+    ? candidates.map((c) => c.trim()).filter(Boolean)
+    : [];
+
+  if (!title || cleanCandidates.length < 2) {
+    return res.status(400).json({ error: 'Provide a title and at least 2 candidates.' });
+  }
+
+  db.exec('BEGIN');
+  let id;
+  try {
+    const pos = db
+      .prepare('INSERT INTO election_positions (title, description, created_by) VALUES (?, ?, ?)')
+      .run(title.trim(), (description || '').trim(), req.session.user.id);
+
+    const insertCand = db.prepare('INSERT INTO candidates (position_id, name) VALUES (?, ?)');
+    for (const name of cleanCandidates) {
+      insertCand.run(pos.lastInsertRowid, name);
+    }
+    id = pos.lastInsertRowid;
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    return res.status(500).json({ error: 'Could not create election.' });
+  }
+  res.status(201).json({ id });
+});
+
+app.post('/api/elections/:positionId/vote', requireRole('student'), (req, res) => {
+  const positionId = Number(req.params.positionId);
+  const candidateId = Number(req.body.candidateId);
+
+  const candidate = db
+    .prepare('SELECT id FROM candidates WHERE id = ? AND position_id = ?')
+    .get(candidateId, positionId);
+  if (!candidate) {
+    return res.status(400).json({ error: 'Invalid candidate for this position.' });
+  }
+
+  try {
+    db.prepare('INSERT INTO votes (position_id, candidate_id, voter_id) VALUES (?, ?, ?)').run(
+      positionId,
+      candidateId,
+      req.session.user.id
+    );
+    res.status(201).json({ ok: true });
+  } catch (err) {
+    if (String(err.message).includes('UNIQUE')) {
+      return res.status(409).json({ error: 'You have already voted for this position.' });
+    }
+    res.status(500).json({ error: 'Could not record vote.' });
+  }
+});
+
+// --- Subject Feedback Routes ---
+app.get('/api/feedback', (req, res) => {
+  const summary = db
+    .prepare(`
+      SELECT subject, ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS total
+      FROM feedback
+      GROUP BY subject
+      ORDER BY subject ASC
+    `)
+    .all();
+
+  const entries = db
+    .prepare(`
+      SELECT f.id, f.subject, f.rating, f.comment, f.is_anonymous, f.created_at,
+             CASE WHEN f.is_anonymous = 1 THEN 'Anonymous Student' ELSE u.name END AS student_name
+      FROM feedback f
+      JOIN users u ON f.student_id = u.id
+      ORDER BY f.created_at DESC
+    `)
+    .all();
+
+  res.json({ summary, entries });
+});
+
+app.post('/api/feedback', requireRole('student'), (req, res) => {
+  const { subject, rating, comment, isAnonymous } = req.body;
+  const numRating = Number(rating);
+
+  if (!subject || !comment || !(numRating >= 1 && numRating <= 5)) {
+    return res.status(400).json({ error: 'Provide a subject, rating (1–5), and comment.' });
+  }
+
+  db.prepare(
+    'INSERT INTO feedback (student_id, subject, rating, comment, is_anonymous) VALUES (?, ?, ?, ?, ?)'
+  ).run(req.session.user.id, subject.trim(), numRating, comment.trim(), isAnonymous ? 1 : 0);
+
+  res.status(201).json({ ok: true });
+});
+
+// --- Start Server ---
+app.listen(PORT, () => {
+  console.log(`Open Campus running at http://localhost:${PORT}`);
+});
