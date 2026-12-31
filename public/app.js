@@ -145,48 +145,68 @@ async function loadOverview() {
 }
 
 // --- Doubts ---
+function readImageAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) return resolve(null);
+    if (file.size > 3 * 1024 * 1024) {
+      return reject(new Error('Image must be 3 MB or smaller.'));
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function loadDoubts() {
   const doubts = await api('/api/doubts');
   const container = document.getElementById('doubtsList');
 
   if (!doubts.length) {
-    container.innerHTML = '<div class="card"><p>No doubts posted yet.</p></div>';
+    container.innerHTML = '<div class="card"><p>No open doubts right now.</p></div>';
     return;
   }
 
   container.innerHTML = doubts
     .map((d) => {
-      const canResolve =
-        currentUser &&
-        !d.resolved &&
-        (currentUser.role === 'professor' || currentUser.id === d.author_id);
+      const roleLabel = d.is_anonymous ? 'Anonymous' : d.author_role;
+      const imageHtml = d.image_data
+        ? `<img class="doubt-img" src="${escapeHtml(d.image_data)}" alt="Question attachment" />`
+        : '';
 
       return `
-        <article class="card">
+        <article class="card" id="doubt-card-${d.id}">
           <div>
             <span class="badge">${escapeHtml(d.subject)}</span>
-            ${d.resolved ? '<span class="badge badge-success">Resolved</span>' : ''}
+            ${d.is_anonymous ? '<span class="badge badge-anon">Anonymous</span>' : ''}
           </div>
           <h3>${escapeHtml(d.title)}</h3>
-          <p class="meta">Asked by ${escapeHtml(d.author_name)} (${escapeHtml(d.author_role)})</p>
+          <p class="meta">Asked by ${escapeHtml(d.author_name)} (${escapeHtml(roleLabel)})</p>
           <p>${escapeHtml(d.body)}</p>
+          ${imageHtml}
           ${
-            canResolve
-              ? `<button class="btn btn-secondary btn-sm" style="margin-top:0.6rem" onclick="resolveDoubt(${d.id})">Mark Resolved</button>`
+            d.can_resolve
+              ? `<button class="btn btn-secondary btn-sm" style="margin-top:0.65rem" onclick="resolveDoubt(${d.id})">Mark Answered & Remove</button>`
               : ''
           }
           <div class="answers">
             ${
               d.answers.length
                 ? d.answers
-                    .map(
-                      (a) => `
+                    .map((a) => {
+                      const badgeCls =
+                        a.author_role === 'professor'
+                          ? 'badge badge-prof'
+                          : a.author_role === 'anonymous'
+                          ? 'badge badge-anon'
+                          : 'badge';
+                      return `
                 <div class="answer-item">
                   <strong>${escapeHtml(a.author_name)}</strong>
-                  <span class="${a.author_role === 'professor' ? 'badge badge-prof' : 'badge'}">${escapeHtml(a.author_role)}</span>
+                  <span class="${badgeCls}">${escapeHtml(a.author_role)}</span>
                   <p>${escapeHtml(a.body)}</p>
-                </div>`
-                    )
+                </div>`;
+                    })
                     .join('')
                 : '<p class="meta">No replies yet.</p>'
             }
@@ -195,8 +215,14 @@ async function loadDoubts() {
             currentUser
               ? `
             <form class="inline-reply" onsubmit="replyDoubt(event, ${d.id})">
-              <input type="text" placeholder="Write a reply..." required />
-              <button class="btn btn-primary btn-sm" type="submit">Reply</button>
+              <input type="text" class="reply-text" placeholder="Write a reply..." required />
+              <div class="reply-actions">
+                <label class="checkbox-label reply-anon">
+                  <input type="checkbox" class="reply-anon-check" />
+                  Answer anonymously
+                </label>
+                <button class="btn btn-primary btn-sm" type="submit">Reply</button>
+              </div>
             </form>`
               : ''
           }
@@ -208,12 +234,17 @@ async function loadDoubts() {
 document.getElementById('doubtForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
+    const fileInput = document.getElementById('doubtImage');
+    const imageData = await readImageAsDataUrl(fileInput.files[0]);
+
     await api('/api/doubts', {
       method: 'POST',
       body: JSON.stringify({
         subject: document.getElementById('doubtSubject').value,
         title: document.getElementById('doubtTitle').value,
         body: document.getElementById('doubtBody').value,
+        imageData,
+        isAnonymous: document.getElementById('doubtAnon').checked,
       }),
     });
     e.target.reset();
@@ -227,11 +258,15 @@ document.getElementById('doubtForm').addEventListener('submit', async (e) => {
 
 async function replyDoubt(e, doubtId) {
   e.preventDefault();
-  const input = e.target.querySelector('input');
+  const input = e.target.querySelector('.reply-text');
+  const anonCheck = e.target.querySelector('.reply-anon-check');
   try {
     await api(`/api/doubts/${doubtId}/answers`, {
       method: 'POST',
-      body: JSON.stringify({ body: input.value }),
+      body: JSON.stringify({
+        body: input.value,
+        isAnonymous: anonCheck.checked,
+      }),
     });
     showToast('Reply added!');
     loadDoubts();
@@ -243,8 +278,14 @@ async function replyDoubt(e, doubtId) {
 async function resolveDoubt(doubtId) {
   try {
     await api(`/api/doubts/${doubtId}/resolve`, { method: 'PATCH' });
-    showToast('Marked as resolved.');
-    loadDoubts();
+    // Instantly remove the card from the DOM
+    const card = document.getElementById(`doubt-card-${doubtId}`);
+    if (card) card.remove();
+    const container = document.getElementById('doubtsList');
+    if (!container.children.length) {
+      container.innerHTML = '<div class="card"><p>No open doubts right now.</p></div>';
+    }
+    showToast('Marked as answered and removed!');
     loadOverview();
   } catch (err) {
     showToast(err.message, true);
