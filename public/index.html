@@ -4,6 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Open Campus Portal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    rel="stylesheet"
+  />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -26,6 +32,7 @@
     <!-- HOME TAB -->
     <section id="tab-home" class="tab-panel active">
       <div class="hero card">
+        <span class="hero-pill">Unified Campus Platform</span>
         <h1>Welcome to Open Campus</h1>
         <p>
           One unified portal for students and professors to collaborate on academic doubts,
@@ -44,13 +51,22 @@
         <div class="stat card"><h3 id="statFeedback">0</h3><p>Feedback Submitted</p></div>
       </div>
 
-      <div class="card">
-        <h2>Campus Guidelines</h2>
-        <ul class="info-list">
-          <li><strong>Students:</strong> Post subject doubts, vote once per senate election position, and submit course feedback (anonymous option included).</li>
-          <li><strong>Professors:</strong> Answer and resolve student doubts, create senate election polls, and review subject feedback summaries.</li>
-          <li><strong>Fair Voting:</strong> Double voting is blocked automatically at the database level.</li>
-        </ul>
+      <div class="feature-grid">
+        <div class="card feature-card feature-indigo">
+          <div class="feature-icon">🎓</div>
+          <h3>For Students</h3>
+          <p>Post subject doubts with screenshots, vote once per senate position, and submit anonymous course feedback.</p>
+        </div>
+        <div class="card feature-card feature-amber">
+          <div class="feature-icon">👨‍🏫</div>
+          <h3>For Professors</h3>
+          <p>Answer and clear student doubts, launch senate election polls, and track real-time subject rating summaries.</p>
+        </div>
+        <div class="card feature-card feature-teal">
+          <div class="feature-icon">🛡️</div>
+          <h3>Fair & Secure</h3>
+          <p>Password hashing, server-verified roles, anonymous posting, and database-enforced one-vote-per-student rules.</p>
+        </div>
       </div>
     </section>
 
@@ -58,85 +74,92 @@
     <section id="tab-doubts" class="tab-panel">
       <div class="section-header">
         <h2>Doubts Forum</h2>
+        <p class="section-subtitle">Ask questions with optional images, post anonymously, and clear solved doubts instantly.</p>
       </div>
 
-      <form id="doubtForm" class="card form-card hidden">
-        <h3>Ask a New Doubt</h3>
-        <div class="form-row">
+      <div class="split-layout">
+        <form id="doubtForm" class="card form-card sticky-panel hidden">
+          <h3>Ask a New Doubt</h3>
           <input type="text" id="doubtSubject" placeholder="Subject (e.g. Data Structures)" required />
           <input type="text" id="doubtTitle" placeholder="Short title" required />
-        </div>
-        <textarea id="doubtBody" rows="3" placeholder="Explain your doubt clearly..." required></textarea>
-        <div class="form-row">
-          <label class="file-label">
-            Attach Question Image (optional, PNG/JPG/WebP, max 3 MB):
+          <textarea id="doubtBody" rows="4" placeholder="Explain your doubt clearly..." required></textarea>
+          <label class="file-dropzone">
+            <span class="file-drop-title">📎 Attach Question Image (optional)</span>
+            <span class="file-drop-hint">PNG, JPG, GIF, or WebP • Max 3 MB</span>
             <input type="file" id="doubtImage" accept="image/png,image/jpeg,image/gif,image/webp" />
           </label>
           <label class="checkbox-label">
             <input type="checkbox" id="doubtAnon" />
             Ask anonymously
           </label>
-        </div>
-        <button type="submit" class="btn btn-primary">Post Doubt</button>
-      </form>
+          <button type="submit" class="btn btn-primary btn-full">Post Doubt</button>
+        </form>
 
-      <div id="doubtsList" class="stack"></div>
+        <div id="doubtsList" class="stack feed-column"></div>
+      </div>
     </section>
 
     <!-- ELECTIONS TAB -->
     <section id="tab-elections" class="tab-panel">
       <div class="section-header">
         <h2>Student Senate Elections</h2>
+        <p class="section-subtitle">Transparent live results with one verified vote per student for each position.</p>
       </div>
 
-      <form id="electionForm" class="card form-card hidden">
-        <h3>Create Election Position (Professor Only)</h3>
-        <input type="text" id="electionTitle" placeholder="Position (e.g. Senate President)" required />
-        <input type="text" id="electionDesc" placeholder="Short description (optional)" />
-        <input
-          type="text"
-          id="electionCandidates"
-          placeholder="Candidate names separated by commas (e.g. Aarav, Priya, Rahul)"
-          required
-        />
-        <button type="submit" class="btn btn-primary">Launch Election</button>
-      </form>
+      <div class="split-layout">
+        <form id="electionForm" class="card form-card sticky-panel hidden">
+          <h3>Create Election Position</h3>
+          <p class="meta">Professor access only</p>
+          <input type="text" id="electionTitle" placeholder="Position (e.g. Senate President)" required />
+          <input type="text" id="electionDesc" placeholder="Short description (optional)" />
+          <textarea
+            id="electionCandidates"
+            rows="3"
+            placeholder="Candidate names separated by commas (e.g. Aarav, Priya, Rahul)"
+            required
+          ></textarea>
+          <button type="submit" class="btn btn-primary btn-full">Launch Election</button>
+        </form>
 
-      <div id="electionsList" class="stack"></div>
+        <div id="electionsList" class="stack feed-column"></div>
+      </div>
     </section>
 
     <!-- FEEDBACK TAB -->
     <section id="tab-feedback" class="tab-panel">
       <div class="section-header">
         <h2>Subject Feedback System</h2>
+        <p class="section-subtitle">Rate courses honestly and help improve teaching quality across campus.</p>
       </div>
 
-      <form id="feedbackForm" class="card form-card hidden">
-        <h3>Submit Subject Feedback (Student Only)</h3>
-        <div class="form-row">
+      <div class="split-layout">
+        <form id="feedbackForm" class="card form-card sticky-panel hidden">
+          <h3>Submit Subject Feedback</h3>
+          <p class="meta">Student access only</p>
           <input type="text" id="fbSubject" placeholder="Subject name (e.g. Operating Systems)" required />
           <select id="fbRating" required>
-            <option value="5">5 - Excellent</option>
-            <option value="4">4 - Good</option>
-            <option value="3">3 - Average</option>
-            <option value="2">2 - Needs Improvement</option>
-            <option value="1">1 - Poor</option>
+            <option value="5">★★★★★ — Excellent (5)</option>
+            <option value="4">★★★★☆ — Good (4)</option>
+            <option value="3">★★★☆☆ — Average (3)</option>
+            <option value="2">★★☆☆☆ — Needs Improvement (2)</option>
+            <option value="1">★☆☆☆☆ — Poor (1)</option>
           </select>
+          <textarea id="fbComment" rows="4" placeholder="Share constructive feedback..." required></textarea>
+          <label class="checkbox-label">
+            <input type="checkbox" id="fbAnon" checked />
+            Submit anonymously
+          </label>
+          <button type="submit" class="btn btn-primary btn-full">Submit Feedback</button>
+        </form>
+
+        <div class="stack feed-column">
+          <div class="card">
+            <h3>Average Ratings by Subject</h3>
+            <div id="feedbackSummary" class="summary-grid"></div>
+          </div>
+          <div id="feedbackList" class="stack"></div>
         </div>
-        <textarea id="fbComment" rows="3" placeholder="Share constructive feedback..." required></textarea>
-        <label class="checkbox-label">
-          <input type="checkbox" id="fbAnon" checked />
-          Submit anonymously
-        </label>
-        <button type="submit" class="btn btn-primary">Submit Feedback</button>
-      </form>
-
-      <div class="card">
-        <h3>Average Ratings by Subject</h3>
-        <div id="feedbackSummary" class="summary-grid"></div>
       </div>
-
-      <div id="feedbackList" class="stack"></div>
     </section>
   </main>
 
@@ -157,7 +180,7 @@
         </div>
         <input type="email" id="authEmail" placeholder="Campus Email" required />
         <input type="password" id="authPassword" placeholder="Password (min 6 chars)" required />
-        <button type="submit" class="btn btn-primary" id="authSubmitBtn">Sign In</button>
+        <button type="submit" class="btn btn-primary btn-full" id="authSubmitBtn">Sign In</button>
       </form>
 
       <p class="modal-switch">
