@@ -158,6 +158,44 @@ function readImageAsDataUrl(file) {
   });
 }
 
+function formatRemaining(ms) {
+  if (ms <= 0) return 'Expired';
+  const totalSec = Math.floor(ms / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (days > 0) return `${days}d ${hours}h ${mins}m left`;
+  if (hours > 0) return `${hours}h ${mins}m left`;
+  return `${mins}m ${secs}s left`;
+}
+
+function updateCountdowns() {
+  const now = Date.now();
+  let removedAny = false;
+  document.querySelectorAll('.doubt-timer[data-expires-at]').forEach((el) => {
+    const expiresAt = Number(el.dataset.expiresAt);
+    const remaining = expiresAt - now;
+    if (remaining <= 0) {
+      const card = el.closest('article.card');
+      if (card) card.remove();
+      removedAny = true;
+    } else {
+      el.textContent = `⏱ ${formatRemaining(remaining)}`;
+      el.classList.toggle('timer-urgent', remaining < 30 * 60 * 1000);
+    }
+  });
+  if (removedAny) {
+    const container = document.getElementById('doubtsList');
+    if (container && !container.children.length) {
+      container.innerHTML = '<div class="card"><p>No open doubts right now.</p></div>';
+    }
+    loadOverview();
+  }
+}
+
+setInterval(updateCountdowns, 1000);
+
 async function loadDoubts() {
   const doubts = await api('/api/doubts');
   const container = document.getElementById('doubtsList');
@@ -173,12 +211,18 @@ async function loadDoubts() {
       const imageHtml = d.image_data
         ? `<img class="doubt-img" src="${escapeHtml(d.image_data)}" alt="Question attachment" />`
         : '';
+      const remaining = d.expires_at ? d.expires_at - Date.now() : null;
+      const timerHtml =
+        remaining !== null
+          ? `<span class="badge badge-timer doubt-timer ${remaining < 30 * 60 * 1000 ? 'timer-urgent' : ''}" data-expires-at="${d.expires_at}">⏱ ${formatRemaining(remaining)}</span>`
+          : '';
 
       return `
         <article class="card" id="doubt-card-${d.id}">
-          <div>
+          <div class="card-badges">
             <span class="badge">${escapeHtml(d.subject)}</span>
             ${d.is_anonymous ? '<span class="badge badge-anon">Anonymous</span>' : ''}
+            ${timerHtml}
           </div>
           <h3>${escapeHtml(d.title)}</h3>
           <p class="meta">Asked by ${escapeHtml(d.author_name)} (${escapeHtml(roleLabel)})</p>
@@ -217,10 +261,14 @@ async function loadDoubts() {
             <form class="inline-reply" onsubmit="replyDoubt(event, ${d.id})">
               <input type="text" class="reply-text" placeholder="Write a reply..." required />
               <div class="reply-actions">
-                <label class="checkbox-label reply-anon">
-                  <input type="checkbox" class="reply-anon-check" />
-                  Answer anonymously
-                </label>
+                ${
+                  d.is_author && !d.is_anonymous
+                    ? '<span></span>'
+                    : `<label class="checkbox-label reply-anon">
+                        <input type="checkbox" class="reply-anon-check" />
+                        Answer anonymously
+                      </label>`
+                }
                 <button class="btn btn-primary btn-sm" type="submit">Reply</button>
               </div>
             </form>`
@@ -244,6 +292,7 @@ document.getElementById('doubtForm').addEventListener('submit', async (e) => {
         title: document.getElementById('doubtTitle').value,
         body: document.getElementById('doubtBody').value,
         imageData,
+        durationMinutes: Number(document.getElementById('doubtDuration').value),
         isAnonymous: document.getElementById('doubtAnon').checked,
       }),
     });
@@ -265,7 +314,7 @@ async function replyDoubt(e, doubtId) {
       method: 'POST',
       body: JSON.stringify({
         body: input.value,
-        isAnonymous: anonCheck.checked,
+        isAnonymous: anonCheck ? anonCheck.checked : false,
       }),
     });
     showToast('Reply added!');

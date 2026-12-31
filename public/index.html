@@ -88,6 +88,18 @@
             <span class="file-drop-hint">PNG, JPG, GIF, or WebP • Max 3 MB</span>
             <input type="file" id="doubtImage" accept="image/png,image/jpeg,image/gif,image/webp" />
           </label>
+          <label class="field-label">
+            Auto-remove timer (30 mins – 2 days)
+            <select id="doubtDuration" required>
+              <option value="30">30 minutes</option>
+              <option value="60">1 hour</option>
+              <option value="180">3 hours</option>
+              <option value="360">6 hours</option>
+              <option value="720">12 hours</option>
+              <option value="1440">1 day (24 hours)</option>
+              <option value="2880" selected>2 days (48 hours max)</option>
+            </select>
+          </label>
           <label class="checkbox-label">
             <input type="checkbox" id="doubtAnon" />
             Ask anonymously

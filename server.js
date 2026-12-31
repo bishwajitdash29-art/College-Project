@@ -31,6 +31,7 @@ db.exec(`
     body TEXT NOT NULL,
     image_data TEXT,
     is_anonymous INTEGER DEFAULT 0,
+    expires_at INTEGER,
     resolved INTEGER DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (author_id) REFERENCES users(id)
@@ -90,7 +91,20 @@ db.exec(`
 // --- Safe Migrations for Existing campus.db ---
 try { db.exec('ALTER TABLE doubts ADD COLUMN image_data TEXT;'); } catch (_) {}
 try { db.exec('ALTER TABLE doubts ADD COLUMN is_anonymous INTEGER DEFAULT 0;'); } catch (_) {}
+try { db.exec('ALTER TABLE doubts ADD COLUMN expires_at INTEGER;'); } catch (_) {}
 try { db.exec('ALTER TABLE doubt_answers ADD COLUMN is_anonymous INTEGER DEFAULT 0;'); } catch (_) {}
+
+// Backfill any older doubts missing expires_at with 2 days from now
+db.prepare('UPDATE doubts SET expires_at = ? WHERE expires_at IS NULL').run(
+  Date.now() + 2 * 24 * 60 * 60 * 1000
+);
+
+function cleanupExpiredDoubts() {
+  db.prepare('DELETE FROM doubts WHERE expires_at IS NOT NULL AND expires_at <= ?').run(Date.now());
+}
+
+// Periodically clear expired doubts every 30 seconds
+setInterval(cleanupExpiredDoubts, 30_000);
 
 // --- Middleware ---
 app.use(express.json({ limit: '5mb' }));
@@ -198,8 +212,9 @@ app.get('/api/auth/me', (req, res) => {
 
 // --- Overview Route ---
 app.get('/api/overview', (req, res) => {
+  cleanupExpiredDoubts();
   const members = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
-  const openDoubts = db.prepare('SELECT COUNT(*) AS count FROM doubts WHERE resolved = 0').get().count;
+  const openDoubts = db.prepare('SELECT COUNT(*) AS count FROM doubts').get().count;
   const elections = db.prepare('SELECT COUNT(*) AS count FROM election_positions').get().count;
   const feedbackCount = db.prepare('SELECT COUNT(*) AS count FROM feedback').get().count;
 
@@ -208,10 +223,11 @@ app.get('/api/overview', (req, res) => {
 
 // --- Doubts Routes ---
 app.get('/api/doubts', (req, res) => {
+  cleanupExpiredDoubts();
   const user = req.session.user || null;
   const doubts = db
     .prepare(`
-      SELECT d.id, d.author_id, d.subject, d.title, d.body, d.image_data, d.is_anonymous, d.created_at,
+      SELECT d.id, d.author_id, d.subject, d.title, d.body, d.image_data, d.is_anonymous, d.expires_at, d.created_at,
              CASE WHEN d.is_anonymous = 1 THEN 'Anonymous User' ELSE u.name END AS author_name,
              CASE WHEN d.is_anonymous = 1 THEN 'anonymous' ELSE u.role END AS author_role
       FROM doubts d
@@ -230,28 +246,40 @@ app.get('/api/doubts', (req, res) => {
     ORDER BY a.created_at ASC
   `);
 
-  const result = doubts.map((d) => ({
-    id: d.id,
-    subject: d.subject,
-    title: d.title,
-    body: d.body,
-    image_data: d.image_data,
-    is_anonymous: d.is_anonymous,
-    created_at: d.created_at,
-    author_name: d.author_name,
-    author_role: d.author_role,
-    can_resolve: Boolean(user && (user.role === 'professor' || user.id === d.author_id)),
-    answers: answerStmt.all(d.id),
-  }));
+  const result = doubts.map((d) => {
+    const isAuthor = Boolean(user && user.id === d.author_id);
+    return {
+      id: d.id,
+      subject: d.subject,
+      title: d.title,
+      body: d.body,
+      image_data: d.image_data,
+      is_anonymous: d.is_anonymous,
+      expires_at: d.expires_at,
+      created_at: d.created_at,
+      author_name: d.author_name,
+      author_role: d.author_role,
+      is_author: isAuthor,
+      // ONLY the asker of the doubt can mark it answered & remove it
+      can_resolve: isAuthor,
+      answers: answerStmt.all(d.id),
+    };
+  });
 
   res.json(result);
 });
 
 app.post('/api/doubts', requireAuth, (req, res) => {
-  const { subject, title, body, imageData, isAnonymous } = req.body;
+  const { subject, title, body, imageData, isAnonymous, durationMinutes } = req.body;
   if (!subject || !title || !body) {
     return res.status(400).json({ error: 'Subject, title, and details are required.' });
   }
+
+  const parsedMinutes = durationMinutes !== undefined ? Number(durationMinutes) : 2880;
+  if (!Number.isFinite(parsedMinutes) || parsedMinutes < 30 || parsedMinutes > 2880) {
+    return res.status(400).json({ error: 'Timer must be between 30 minutes and 2 days (48 hours).' });
+  }
+  const expiresAt = Date.now() + Math.round(parsedMinutes) * 60 * 1000;
 
   let cleanImage = null;
   if (imageData) {
@@ -267,7 +295,7 @@ app.post('/api/doubts', requireAuth, (req, res) => {
 
   const info = db
     .prepare(
-      'INSERT INTO doubts (author_id, subject, title, body, image_data, is_anonymous) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO doubts (author_id, subject, title, body, image_data, is_anonymous, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     )
     .run(
       req.session.user.id,
@@ -275,10 +303,11 @@ app.post('/api/doubts', requireAuth, (req, res) => {
       title.trim(),
       body.trim(),
       cleanImage,
-      isAnonymous ? 1 : 0
+      isAnonymous ? 1 : 0,
+      expiresAt
     );
 
-  res.status(201).json({ id: info.lastInsertRowid });
+  res.status(201).json({ id: info.lastInsertRowid, expires_at: expiresAt });
 });
 
 app.post('/api/doubts/:id/answers', requireAuth, (req, res) => {
@@ -288,14 +317,18 @@ app.post('/api/doubts/:id/answers', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'Answer cannot be empty.' });
   }
 
-  const doubt = db.prepare('SELECT id FROM doubts WHERE id = ?').get(doubtId);
+  const doubt = db.prepare('SELECT id, author_id, is_anonymous FROM doubts WHERE id = ?').get(doubtId);
   if (!doubt) {
     return res.status(404).json({ error: 'Doubt not found.' });
   }
 
+  // If the doubt author replies to their own non-anonymous doubt, keep it non-anonymous
+  const allowAnon = !(req.session.user.id === doubt.author_id && !doubt.is_anonymous);
+  const finalAnon = allowAnon && isAnonymous ? 1 : 0;
+
   db.prepare(
     'INSERT INTO doubt_answers (doubt_id, author_id, body, is_anonymous) VALUES (?, ?, ?, ?)'
-  ).run(doubtId, req.session.user.id, body.trim(), isAnonymous ? 1 : 0);
+  ).run(doubtId, req.session.user.id, body.trim(), finalAnon);
   res.status(201).json({ ok: true });
 });
 
@@ -305,8 +338,8 @@ app.patch('/api/doubts/:id/resolve', requireAuth, (req, res) => {
   if (!doubt) {
     return res.status(404).json({ error: 'Doubt not found.' });
   }
-  if (req.session.user.role !== 'professor' && req.session.user.id !== doubt.author_id) {
-    return res.status(403).json({ error: 'Only the author or a professor can mark this answered.' });
+  if (req.session.user.id !== doubt.author_id) {
+    return res.status(403).json({ error: 'Only the person who asked this doubt can remove it.' });
   }
   // Instantly remove the resolved/answered doubt (and its answers via ON DELETE CASCADE)
   db.prepare('DELETE FROM doubts WHERE id = ?').run(doubtId);

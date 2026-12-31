@@ -575,6 +575,24 @@ textarea {
 .badge-success { background: #d1fae5; color: #047857; }
 .badge-prof { background: #fef3c7; color: #b45309; }
 .badge-anon { background: #f3e8ff; color: #6d28d9; }
+.badge-timer { background: #e0f2fe; color: #0369a1; }
+.badge-timer.timer-urgent { background: #fee2e2; color: #b91c1c; }
+
+.card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+}
+
+.field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
 
 .doubt-img {
   display: block;
