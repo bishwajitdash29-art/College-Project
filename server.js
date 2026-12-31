@@ -114,7 +114,10 @@ db.prepare('UPDATE doubts SET expires_at = ? WHERE expires_at IS NULL').run(
 );
 
 function cleanupExpiredDoubts() {
-  db.prepare('DELETE FROM doubts WHERE expires_at IS NOT NULL AND expires_at <= ?').run(Date.now());
+  // Only auto-delete UNRESOLVED expired doubts; keep answered/archived doubts in the asker's private profile
+  db.prepare(
+    'DELETE FROM doubts WHERE resolved = 0 AND expires_at IS NOT NULL AND expires_at <= ?'
+  ).run(Date.now());
 }
 
 // Periodically clear expired doubts every 30 seconds
@@ -294,7 +297,7 @@ app.get('/api/auth/me', (req, res) => {
 app.get('/api/overview', (req, res) => {
   cleanupExpiredDoubts();
   const members = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
-  const openDoubts = db.prepare('SELECT COUNT(*) AS count FROM doubts').get().count;
+  const openDoubts = db.prepare('SELECT COUNT(*) AS count FROM doubts WHERE resolved = 0').get().count;
   const elections = db.prepare('SELECT COUNT(*) AS count FROM election_positions').get().count;
   const feedbackCount = db.prepare('SELECT COUNT(*) AS count FROM feedback').get().count;
 
@@ -312,10 +315,10 @@ app.get('/api/profile/me', requireAuth, (req, res) => {
 
   const rawDoubts = db
     .prepare(`
-      SELECT id, subject, title, body, image_data, is_anonymous, expires_at, created_at
+      SELECT id, subject, title, body, image_data, is_anonymous, resolved, expires_at, created_at
       FROM doubts
       WHERE author_id = ?
-      ORDER BY created_at DESC
+      ORDER BY resolved ASC, created_at DESC
     `)
     .all(userId);
 
@@ -342,7 +345,7 @@ app.get('/api/profile/me', requireAuth, (req, res) => {
   const myAnswers = db
     .prepare(`
       SELECT a.id, a.body, a.is_anonymous, a.created_at,
-             d.title AS doubt_title, d.subject AS doubt_subject,
+             d.title AS doubt_title, d.subject AS doubt_subject, d.resolved AS doubt_resolved,
              COALESCE(SUM(CASE WHEN v.value = 1 THEN 1 ELSE 0 END), 0) AS upvotes,
              COALESCE(SUM(CASE WHEN v.value = -1 THEN 1 ELSE 0 END), 0) AS downvotes
       FROM doubt_answers a
@@ -369,6 +372,7 @@ app.get('/api/doubts', (req, res) => {
              CASE WHEN d.is_anonymous = 1 THEN 'anonymous' ELSE u.role END AS author_role
       FROM doubts d
       JOIN users u ON d.author_id = u.id
+      WHERE d.resolved = 0
       ORDER BY d.created_at DESC
     `)
     .all();
@@ -530,9 +534,9 @@ app.patch('/api/doubts/:id/resolve', requireAuth, (req, res) => {
   if (req.session.user.id !== doubt.author_id) {
     return res.status(403).json({ error: 'Only the person who asked this doubt can remove it.' });
   }
-  // Instantly remove the resolved/answered doubt (and its answers via ON DELETE CASCADE)
-  db.prepare('DELETE FROM doubts WHERE id = ?').run(doubtId);
-  res.json({ ok: true, deleted: true });
+  // Remove from public Doubts feed immediately, while keeping it archived in the asker's private profile
+  db.prepare('UPDATE doubts SET resolved = 1 WHERE id = ?').run(doubtId);
+  res.json({ ok: true, archived: true });
 });
 
 // --- Senate Elections Routes ---

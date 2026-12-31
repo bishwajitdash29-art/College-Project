@@ -370,16 +370,14 @@ async function voteAnswer(answerId, value) {
 async function resolveDoubt(doubtId) {
   try {
     await api(`/api/doubts/${doubtId}/resolve`, { method: 'PATCH' });
-    // Instantly remove the card from both Doubts and Profile views
+    // Instantly remove from the public Doubts feed; stays saved in the asker's My Profile archive
     const card = document.getElementById(`doubt-card-${doubtId}`);
     if (card) card.remove();
-    const profileCard = document.getElementById(`profile-doubt-card-${doubtId}`);
-    if (profileCard) profileCard.remove();
     const container = document.getElementById('doubtsList');
     if (container && !container.children.length) {
       container.innerHTML = '<div class="card"><p>No open doubts right now.</p></div>';
     }
-    showToast('Marked as answered and removed!');
+    showToast('Marked as answered & moved to your private profile!');
     await Promise.all([loadOverview(), loadProfile()]);
   } catch (err) {
     showToast(err.message, true);
@@ -559,11 +557,13 @@ async function loadProfile() {
             doubts.length
               ? doubts
                   .map((d) => {
-                    const remaining = d.expires_at ? d.expires_at - Date.now() : null;
-                    const timerHtml =
-                      remaining !== null
-                        ? `<span class="badge badge-timer doubt-timer ${remaining < 30 * 60 * 1000 ? 'timer-urgent' : ''}" data-expires-at="${d.expires_at}">⏱ ${formatRemaining(remaining)}</span>`
-                        : '';
+                    const isResolved = Boolean(d.resolved);
+                    const remaining = !isResolved && d.expires_at ? d.expires_at - Date.now() : null;
+                    const timerHtml = isResolved
+                      ? '<span class="badge badge-success">✓ Answered & Saved in Profile</span>'
+                      : remaining !== null
+                      ? `<span class="badge badge-timer doubt-timer ${remaining < 30 * 60 * 1000 ? 'timer-urgent' : ''}" data-expires-at="${d.expires_at}">⏱ ${formatRemaining(remaining)}</span>`
+                      : '';
                     const imageHtml = d.image_data
                       ? `<img class="doubt-img" src="${escapeHtml(d.image_data)}" alt="Question attachment" />`
                       : '';
@@ -614,11 +614,18 @@ async function loadProfile() {
                 <h4>${escapeHtml(d.title)}</h4>
                 <p style="margin-top:0.35rem">${escapeHtml(d.body)}</p>
                 ${imageHtml}
-                <button class="btn btn-secondary btn-sm" style="margin-top:0.65rem" onclick="resolveDoubt(${d.id})">Mark Answered & Remove</button>
+                ${
+                  !isResolved
+                    ? `<button class="btn btn-secondary btn-sm" style="margin-top:0.65rem" onclick="resolveDoubt(${d.id})">Mark Answered & Remove</button>`
+                    : ''
+                }
                 <div class="answers">
                   <p class="answers-label">Answers (${d.answers ? d.answers.length : 0})</p>
                   ${answersHtml}
                 </div>
+                ${
+                  !isResolved
+                    ? `
                 <form class="inline-reply" onsubmit="replyDoubt(event, ${d.id})">
                   <input type="text" class="reply-text" placeholder="Add a follow-up reply..." required />
                   <div class="reply-actions">
@@ -632,11 +639,13 @@ async function loadProfile() {
                     }
                     <button class="btn btn-primary btn-sm" type="submit">Reply</button>
                   </div>
-                </form>
+                </form>`
+                    : ''
+                }
               </article>`;
                   })
                   .join('')
-              : '<div class="card"><p class="meta">You have no active doubts right now.</p></div>'
+              : '<div class="card"><p class="meta">You have no doubts yet.</p></div>'
           }
         </div>
 
@@ -651,15 +660,20 @@ async function loadProfile() {
                 <div class="card-badges">
                   <span class="badge">${escapeHtml(a.doubt_subject)}</span>
                   ${a.is_anonymous ? '<span class="badge badge-anon">Answered Anonymously</span>' : ''}
+                  ${a.doubt_resolved ? '<span class="badge badge-success">✓ Doubt Answered</span>' : ''}
                   <span class="badge badge-success">▲ ${a.upvotes}  ▼ ${a.downvotes}</span>
                 </div>
                 <p class="meta">On: ${escapeHtml(a.doubt_title)}</p>
                 <p>${escapeHtml(a.body)}</p>
-                <button class="btn btn-secondary btn-sm" style="margin-top:0.6rem" onclick="switchTab('doubts')">View in Doubts</button>
+                ${
+                  !a.doubt_resolved
+                    ? `<button class="btn btn-secondary btn-sm" style="margin-top:0.6rem" onclick="switchTab('doubts')">View in Doubts</button>`
+                    : ''
+                }
               </article>`
                   )
                   .join('')
-              : '<div class="card"><p class="meta">You have not given any answers on open doubts yet.</p></div>'
+              : '<div class="card"><p class="meta">You have not given any answers yet.</p></div>'
           }
         </div>
       </div>
