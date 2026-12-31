@@ -1,5 +1,18 @@
 let currentUser = null;
 let authMode = 'login';
+let cachedStudents = [];
+let cachedProfessors = [];
+let cachedPositions = [];
+let cachedSubjects = [];
+let cachedBranches = [];
+let unreadNotifCount = 0;
+let studentFilterMode = 'all';
+
+const formatAuthority = (authority) => {
+  if (!authority) return '';
+  if (authority === 'sports_coordinator') return 'Sports Coordinator';
+  return authority;
+};
 
 const escapeHtml = (str = '') =>
   String(str)
@@ -28,6 +41,27 @@ async function api(url, options = {}) {
   return data;
 }
 
+const MAX_DOUBTS_PER_USER = 25;
+
+const TAB_LABELS = {
+  home: 'Home',
+  announcements: 'Announcements',
+  doubts: 'Doubts',
+  elections: 'Senate Elections',
+  feedback: 'Subject Feedback',
+  profile: 'My Profile',
+  admin: 'Admin Panel',
+};
+
+function setMenuOpen(isOpen) {
+  const drawer = document.getElementById('appMenuDrawer');
+  const backdrop = document.getElementById('appMenuBackdrop');
+  const btn = document.getElementById('menuToggleBtn');
+  drawer.classList.toggle('hidden', !isOpen);
+  backdrop.classList.toggle('hidden', !isOpen);
+  btn.setAttribute('aria-expanded', String(isOpen));
+}
+
 function switchTab(tabName) {
   document.querySelectorAll('.nav-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === tabName);
@@ -35,35 +69,67 @@ function switchTab(tabName) {
   document.querySelectorAll('.tab-panel').forEach((p) => {
     p.classList.toggle('active', p.id === `tab-${tabName}`);
   });
+  const labelEl = document.getElementById('currentTabLabel');
+  if (labelEl) labelEl.textContent = TAB_LABELS[tabName] || 'Menu';
+  setMenuOpen(false);
   refreshAll();
 }
+
+// --- Expandable App Menu Listeners ---
+document.getElementById('menuToggleBtn').addEventListener('click', () => {
+  const isHidden = document.getElementById('appMenuDrawer').classList.contains('hidden');
+  setMenuOpen(isHidden);
+});
+document.getElementById('menuCloseBtn').addEventListener('click', () => setMenuOpen(false));
+document.getElementById('appMenuBackdrop').addEventListener('click', () => setMenuOpen(false));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') setMenuOpen(false);
+});
 
 // --- Tabs ---
 document.querySelectorAll('.nav-btn').forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
-// --- Auth UI ---
-function openAuthModal(mode = 'login') {
-  authMode = mode;
+// --- Auth UI (Login Only — Accounts Created by Admin) ---
+function openAuthModal(mode = 'login', notice = '') {
+  authMode = 'login';
   document.getElementById('authModal').classList.remove('hidden');
-  const isReg = mode === 'register';
-  document.getElementById('authModalTitle').textContent = isReg ? 'Create Account' : 'Sign In';
-  document.getElementById('authSubmitBtn').textContent = isReg ? 'Register' : 'Sign In';
-  document.getElementById('registerFields').classList.toggle('hidden', !isReg);
-  document.getElementById('authSwitchText').textContent = isReg
-    ? 'Already have an account?'
-    : 'New here?';
-  document.getElementById('authSwitchBtn').textContent = isReg ? 'Sign in' : 'Create an account';
+  document.getElementById('authModalTitle').textContent = 'Sign In';
+  document.getElementById('authSubmitBtn').textContent = 'Sign In';
+  const noticeEl = document.getElementById('authModalNotice');
+  if (noticeEl) {
+    noticeEl.textContent = notice;
+    noticeEl.classList.toggle('hidden', !notice);
+  }
 }
 
 function closeAuthModal() {
   document.getElementById('authModal').classList.add('hidden');
   document.getElementById('authForm').reset();
+  const pwInput = document.getElementById('authPassword');
+  const pwBtn = document.getElementById('togglePasswordBtn');
+  if (pwInput) pwInput.type = 'password';
+  if (pwBtn) {
+    pwBtn.textContent = '👁';
+    pwBtn.setAttribute('aria-label', 'Show password');
+    pwBtn.setAttribute('title', 'Show password');
+  }
+  const noticeEl = document.getElementById('authModalNotice');
+  if (noticeEl) {
+    noticeEl.textContent = '';
+    noticeEl.classList.add('hidden');
+  }
 }
 
-document.getElementById('authSwitchBtn').addEventListener('click', () => {
-  openAuthModal(authMode === 'login' ? 'register' : 'login');
+document.getElementById('togglePasswordBtn').addEventListener('click', () => {
+  const pwInput = document.getElementById('authPassword');
+  const pwBtn = document.getElementById('togglePasswordBtn');
+  const show = pwInput.type === 'password';
+  pwInput.type = show ? 'text' : 'password';
+  pwBtn.textContent = show ? '🙈' : '👁';
+  pwBtn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  pwBtn.setAttribute('title', show ? 'Hide password' : 'Show password');
 });
 
 document.getElementById('authForm').addEventListener('submit', async (e) => {
@@ -71,28 +137,11 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
   try {
     const email = document.getElementById('authEmail').value;
     const password = document.getElementById('authPassword').value;
-
-    let data;
-    if (authMode === 'register') {
-      data = await api('/api/auth/register', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: document.getElementById('authName').value,
-          department: document.getElementById('authDept').value,
-          role: document.getElementById('authRole').value,
-          email,
-          password,
-        }),
-      });
-      showToast('Account created!');
-    } else {
-      data = await api('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email, password }),
-      });
-      showToast('Welcome back!');
-    }
-
+    const data = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    showToast('Welcome back!');
     currentUser = data.user;
     closeAuthModal();
     renderAuthState();
@@ -115,26 +164,40 @@ function renderAuthState() {
   const heroActions = document.getElementById('heroActions');
 
   if (currentUser) {
-    const roleClass = currentUser.role === 'professor' ? 'badge badge-prof' : 'badge';
+    // Keep navbar clean — role & authority badges live inside My Profile
+    const dot =
+      unreadNotifCount > 0
+        ? `<span class="notif-dot">${unreadNotifCount}</span>`
+        : '';
     area.innerHTML = `
-      <span class="${roleClass}">${escapeHtml(currentUser.role)}</span>
-      <button class="profile-chip" onclick="switchTab('profile')" title="View My Private Profile">
-        👤 ${escapeHtml(currentUser.name)}
+      <button class="profile-chip" onclick="switchTab('profile')" title="Open My Profile">
+        ${escapeHtml(currentUser.name)}${dot}
       </button>
       <button class="btn btn-secondary btn-sm" onclick="logout()">Logout</button>
     `;
     heroActions.classList.add('hidden');
   } else {
     area.innerHTML = `
-      <button class="btn btn-secondary btn-sm" onclick="openAuthModal('login')">Sign In</button>
-      <button class="btn btn-primary btn-sm" onclick="openAuthModal('register')">Register</button>
+      <button class="btn btn-primary btn-sm" onclick="openAuthModal('login')">Sign In</button>
     `;
     heroActions.classList.remove('hidden');
-    if (document.getElementById('tab-profile').classList.contains('active')) {
+    if (
+      document.getElementById('tab-profile').classList.contains('active') ||
+      document.getElementById('tab-admin').classList.contains('active')
+    ) {
       switchTab('home');
     }
   }
 
+  const isAdmin = Boolean(currentUser && currentUser.role === 'admin');
+  const canAnnounce = Boolean(
+    currentUser && (currentUser.role === 'admin' || currentUser.can_announce || currentUser.authority === 'sports_coordinator')
+  );
+
+  document.getElementById('profileNavBtn').classList.toggle('hidden', !currentUser);
+  document.getElementById('adminNavBtn').classList.toggle('hidden', !isAdmin);
+  document.getElementById('announcementForm').classList.toggle('hidden', !canAnnounce);
+  document.getElementById('doubtGuestPrompt').classList.toggle('hidden', Boolean(currentUser));
   document.getElementById('doubtForm').classList.toggle('hidden', !currentUser);
   document
     .getElementById('electionForm')
@@ -148,10 +211,362 @@ function renderAuthState() {
 async function loadOverview() {
   const data = await api('/api/overview');
   document.getElementById('statMembers').textContent = data.members;
+  document.getElementById('statAnnouncements').textContent = data.announcementsCount || 0;
   document.getElementById('statDoubts').textContent = data.openDoubts;
   document.getElementById('statElections').textContent = data.elections;
   document.getElementById('statFeedback').textContent = data.feedbackCount;
 }
+
+// --- Announcements ---
+async function loadAnnouncements() {
+  const list = await api('/api/announcements');
+  const container = document.getElementById('announcementsList');
+
+  if (!list.length) {
+    container.innerHTML =
+      '<div class="card"><p class="meta">Nothing posted yet.</p></div>';
+    return;
+  }
+
+  container.innerHTML = list
+    .map((a) => {
+      const posterBadge =
+        a.author_role === 'admin'
+          ? '<span class="badge badge-admin">Admin</span>'
+          : '<span class="badge badge-sports">Sports Coordinator</span>';
+
+      return `
+        <article class="card">
+          <div class="card-badges">
+            <span class="badge badge-announce">${escapeHtml(a.category)}</span>
+            ${posterBadge}
+            ${a.event_date ? `<span class="badge badge-timer">${escapeHtml(a.event_date)}</span>` : ''}
+            ${a.venue ? `<span class="badge">${escapeHtml(a.venue)}</span>` : ''}
+          </div>
+          <h3>${escapeHtml(a.title)}</h3>
+          <p class="meta">By ${escapeHtml(a.author_name)}</p>
+          <p>${escapeHtml(a.body)}</p>
+          ${
+            a.can_delete
+              ? `<button class="btn btn-secondary btn-sm" style="margin-top:0.75rem" onclick="deleteAnnouncement(${a.id})">Delete</button>`
+              : ''
+          }
+        </article>`;
+    })
+    .join('');
+}
+
+document.getElementById('announcementForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/announcements', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: document.getElementById('annTitle').value,
+        category: document.getElementById('annCategory').value,
+        eventDate: document.getElementById('annDate').value,
+        venue: document.getElementById('annVenue').value,
+        body: document.getElementById('annBody').value,
+      }),
+    });
+    e.target.reset();
+    showToast('Announcement published!');
+    loadAnnouncements();
+    loadOverview();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+async function deleteAnnouncement(id) {
+  try {
+    await api(`/api/announcements/${id}`, { method: 'DELETE' });
+    showToast('Announcement removed.');
+    loadAnnouncements();
+    loadOverview();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// --- Admin Sub-tabs & Student Filter ---
+document.querySelectorAll('.subtab-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.adminTab;
+    document.querySelectorAll('.subtab-btn').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    document.querySelectorAll('.admin-subpanel').forEach((p) =>
+      p.classList.toggle('active', p.id === `admin-sub-${target}`)
+    );
+  });
+});
+
+document.querySelectorAll('.filter-pill').forEach((pill) => {
+  pill.addEventListener('click', () => {
+    studentFilterMode = pill.dataset.studentFilter;
+    document.querySelectorAll('.filter-pill').forEach((p) =>
+      p.classList.toggle('active', p === pill)
+    );
+    renderAdminStudents(document.getElementById('studentSearch').value || '');
+  });
+});
+
+// --- Positions (Admin-created roles assignable to students & professors) ---
+async function loadPositions() {
+  cachedPositions = await api('/api/positions');
+  const assignSelect = document.getElementById('assignRole');
+  if (assignSelect) {
+    assignSelect.innerHTML =
+      cachedPositions
+        .map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`)
+        .join('') + '<option value="none">Remove position</option>';
+  }
+  const container = document.getElementById('adminPositionsList');
+  if (container) {
+    container.innerHTML = cachedPositions.length
+      ? cachedPositions
+          .map(
+            (p) => `
+          <div class="summary-pill subject-pill">
+            <div>
+              <strong>${escapeHtml(p.name)}</strong>
+              ${p.can_announce ? '<span class="badge badge-sports" style="margin-left:0.35rem">Can Announce</span>' : ''}
+            </div>
+            <button type="button" class="btn btn-danger btn-sm" onclick="deletePosition(${p.id})">Delete</button>
+          </div>`
+          )
+          .join('')
+      : '<p class="meta">No positions created yet.</p>';
+  }
+}
+
+document.getElementById('createPositionForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/admin/positions', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('newPositionName').value,
+        canAnnounce: document.getElementById('newPositionCanAnnounce').checked,
+      }),
+    });
+    e.target.reset();
+    showToast('Position created!');
+    await Promise.all([loadPositions(), loadAdminStudents(), loadAdminProfessors()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+async function deletePosition(id) {
+  if (!confirm('Delete this position? Users holding it will have it removed.')) return;
+  try {
+    await api(`/api/admin/positions/${id}`, { method: 'DELETE' });
+    showToast('Position deleted.');
+    await Promise.all([loadPositions(), loadAdminStudents(), loadAdminProfessors()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+document.getElementById('createStudentForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/admin/students', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('stuNewName').value,
+        department: document.getElementById('stuNewDept').value,
+        semester: Number(document.getElementById('stuNewSem').value),
+        email: document.getElementById('stuNewEmail').value,
+        password: document.getElementById('stuNewPassword').value,
+      }),
+    });
+    e.target.reset();
+    showToast('Student account created!');
+    await Promise.all([loadAdminStudents(), loadOverview()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+function buildPositionOptions(selectedValue) {
+  return (
+    '<option value="none">No position</option>' +
+    cachedPositions
+      .map(
+        (p) =>
+          `<option value="${escapeHtml(p.name)}" ${selectedValue === p.name ? 'selected' : ''}>${escapeHtml(p.name)}</option>`
+      )
+      .join('')
+  );
+}
+
+// --- Admin Authority Management ---
+function renderAdminStudents(filterText = '') {
+  const container = document.getElementById('adminStudentsList');
+  const q = filterText.trim().toLowerCase();
+  const semFilter = document.getElementById('studentSemFilter')?.value || 'all';
+
+  const filtered = cachedStudents.filter((s) => {
+    if (studentFilterMode === 'assigned' && !s.authority) return false;
+    if (semFilter !== 'all' && String(s.semester || 1) !== semFilter) return false;
+    return (
+      s.name.toLowerCase().includes(q) ||
+      s.email.toLowerCase().includes(q) ||
+      s.department.toLowerCase().includes(q)
+    );
+  });
+
+  if (!filtered.length) {
+    container.innerHTML =
+      '<div class="card"><p class="meta">No students match your search/semester filter.</p></div>';
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="card table-card">
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Student</th>
+              <th>Branch</th>
+              <th>Sem</th>
+              <th>Position</th>
+              <th style="text-align:right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered
+              .map(
+                (s) => `
+              <tr>
+                <td>
+                  <strong>${escapeHtml(s.name)}</strong>
+                  <div class="meta" style="margin:0">${escapeHtml(s.email)}</div>
+                </td>
+                <td><span class="badge">${escapeHtml(s.department)}</span></td>
+                <td><span class="badge badge-timer">Sem ${s.semester || 1}</span></td>
+                <td>
+                  ${
+                    s.authority
+                      ? `<span class="badge badge-sports">${escapeHtml(formatAuthority(s.authority))}</span>`
+                      : '<span class="meta" style="margin:0">—</span>'
+                  }
+                </td>
+                <td style="text-align:right; white-space:nowrap;">
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="openEditStudentModal(${s.id})">Edit</button>
+                  <button type="button" class="btn btn-danger btn-sm" onclick="deleteStudentAccount(${s.id}, '${escapeHtml(s.name)}')">Delete</button>
+                </td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+document.getElementById('studentSemFilter').addEventListener('change', () => {
+  renderAdminStudents(document.getElementById('studentSearch').value || '');
+});
+
+function openEditStudentModal(studentId) {
+  const s = cachedStudents.find((x) => x.id === studentId);
+  if (!s) return;
+  document.getElementById('editStuId').value = s.id;
+  document.getElementById('editStuName').value = s.name;
+  document.getElementById('editStuEmail').value = s.email;
+  document.getElementById('editStuDept').value = s.department;
+  document.getElementById('editStuSem').value = String(s.semester || 1);
+  document.getElementById('editStuPosition').innerHTML = buildPositionOptions(s.authority);
+  document.getElementById('editStuPassword').value = '';
+  document.getElementById('editStudentModal').classList.remove('hidden');
+}
+
+function closeEditStudentModal() {
+  document.getElementById('editStudentModal').classList.add('hidden');
+  document.getElementById('editStudentForm').reset();
+}
+
+document.getElementById('editStudentForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = Number(document.getElementById('editStuId').value);
+  try {
+    await api(`/api/admin/students/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: document.getElementById('editStuName').value,
+        email: document.getElementById('editStuEmail').value,
+        department: document.getElementById('editStuDept').value,
+        semester: Number(document.getElementById('editStuSem').value),
+        authority: document.getElementById('editStuPosition').value,
+        newPassword: document.getElementById('editStuPassword').value,
+      }),
+    });
+    closeEditStudentModal();
+    showToast('Student updated!');
+    await Promise.all([loadAdminStudents(), loadModeration()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+async function deleteStudentAccount(studentId, studentName) {
+  if (!confirm(`Permanently delete ${studentName}'s account and all their activity? This cannot be undone.`)) {
+    return;
+  }
+  try {
+    await api(`/api/admin/students/${studentId}`, { method: 'DELETE' });
+    showToast(`${studentName}'s account deleted.`);
+    await Promise.all([loadAdminStudents(), loadOverview(), loadDoubts(), loadModeration()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function loadAdminStudents() {
+  if (!currentUser || currentUser.role !== 'admin') return;
+  cachedStudents = await api('/api/admin/students');
+  const q = document.getElementById('studentSearch').value || '';
+  renderAdminStudents(q);
+}
+
+async function setStudentAuthority(userId, authority) {
+  try {
+    await api(`/api/admin/students/${userId}/authority`, {
+      method: 'PATCH',
+      body: JSON.stringify({ authority }),
+    });
+    showToast(authority === 'none' ? 'Position removed.' : `Assigned: ${authority}`);
+    await Promise.all([loadAdminStudents(), loadAdminProfessors()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+document.getElementById('studentSearch').addEventListener('input', (e) => {
+  renderAdminStudents(e.target.value);
+});
+
+document.getElementById('assignAuthorityForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const email = document.getElementById('assignEmail').value;
+    const authority = document.getElementById('assignRole').value;
+    await api('/api/admin/assign-by-email', {
+      method: 'POST',
+      body: JSON.stringify({ email, authority }),
+    });
+    e.target.reset();
+    showToast('Student authority updated!');
+    loadAdminStudents();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
 
 // --- Doubts ---
 function readImageAsDataUrl(file) {
@@ -299,7 +714,15 @@ async function loadDoubts() {
                 <button class="btn btn-primary btn-sm" type="submit">Reply</button>
               </div>
             </form>`
-              : ''
+              : `
+            <div class="guest-reply-bar">
+              <span class="meta" style="margin:0">Want to help solve this doubt?</span>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                onclick="openAuthModal('login', 'Sign in to answer this doubt.')"
+              >Sign in to Answer</button>
+            </div>`
           }
         </article>`;
     })
@@ -353,7 +776,7 @@ async function replyDoubt(e, doubtId) {
 
 async function voteAnswer(answerId, value) {
   if (!currentUser) {
-    showToast('Please sign in to vote on answers.', true);
+    openAuthModal('login', 'Sign in to upvote or downvote answers.');
     return;
   }
   try {
@@ -379,6 +802,19 @@ async function resolveDoubt(doubtId) {
     }
     showToast('Marked as answered & moved to your private profile!');
     await Promise.all([loadOverview(), loadProfile()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteDoubtPermanently(doubtId) {
+  if (!confirm('Permanently delete this doubt? This frees up one slot in your 25-doubt limit and cannot be undone.')) {
+    return;
+  }
+  try {
+    await api(`/api/doubts/${doubtId}`, { method: 'DELETE' });
+    showToast('Doubt permanently deleted.');
+    await Promise.all([loadOverview(), loadDoubts(), loadProfile()]);
   } catch (err) {
     showToast(err.message, true);
   }
@@ -467,6 +903,379 @@ async function castVote(positionId, candidateId) {
   }
 }
 
+// --- Admin Professor Account Management ---
+function renderAdminProfessors(filterText = '') {
+  const container = document.getElementById('adminProfessorsList');
+  if (!container) return;
+  const q = filterText.trim().toLowerCase();
+  const filtered = cachedProfessors.filter(
+    (p) =>
+      p.name.toLowerCase().includes(q) ||
+      p.email.toLowerCase().includes(q) ||
+      p.department.toLowerCase().includes(q)
+  );
+
+  if (!filtered.length) {
+    container.innerHTML =
+      '<div class="card"><p class="meta">No professor accounts created yet.</p></div>';
+    return;
+  }
+
+  container.innerHTML = filtered
+    .map(
+      (p) => `
+        <article class="card student-row">
+          <div>
+            <div class="card-badges">
+              <span class="badge badge-prof">Professor</span>
+              <span class="badge">${escapeHtml(p.department)}</span>
+              ${p.authority ? `<span class="badge badge-sports">${escapeHtml(formatAuthority(p.authority))}</span>` : ''}
+            </div>
+            <h4>${escapeHtml(p.name)}</h4>
+            <p class="meta">${escapeHtml(p.email)}</p>
+          </div>
+          <div class="student-actions" style="display:flex; gap:0.45rem; flex-wrap:wrap; align-items:center;">
+            <select style="width:auto; min-width:155px;" onchange="setStudentAuthority(${p.id}, this.value)">
+              ${buildPositionOptions(p.authority)}
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="resetProfessorPassword(${p.id}, '${escapeHtml(p.name)}')">Reset PW</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="deleteProfessor(${p.id})">Delete</button>
+          </div>
+        </article>`
+    )
+    .join('');
+}
+
+async function loadAdminProfessors() {
+  if (!currentUser || currentUser.role !== 'admin') return;
+  cachedProfessors = await api('/api/admin/professors');
+  const q = document.getElementById('profSearch')?.value || '';
+  renderAdminProfessors(q);
+}
+
+document.getElementById('toggleProfPasswordBtn').addEventListener('click', () => {
+  const pwInput = document.getElementById('profPassword');
+  const pwBtn = document.getElementById('toggleProfPasswordBtn');
+  const show = pwInput.type === 'password';
+  pwInput.type = show ? 'text' : 'password';
+  pwBtn.textContent = show ? '🙈' : '👁';
+  pwBtn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  pwBtn.setAttribute('title', show ? 'Hide password' : 'Show password');
+});
+
+document.getElementById('createProfessorForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/admin/professors', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('profName').value,
+        department: document.getElementById('profDept').value,
+        email: document.getElementById('profEmail').value,
+        password: document.getElementById('profPassword').value,
+      }),
+    });
+    e.target.reset();
+    showToast('Professor account created!');
+    await Promise.all([loadAdminProfessors(), loadOverview()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+document.getElementById('profSearch').addEventListener('input', (e) => {
+  renderAdminProfessors(e.target.value);
+});
+
+async function resetProfessorPassword(profId, profName) {
+  const newPassword = prompt(`Enter a new password for ${profName} (min 6 characters):`);
+  if (newPassword === null) return;
+  if (newPassword.length < 6) {
+    showToast('Password must be at least 6 characters.', true);
+    return;
+  }
+  try {
+    await api(`/api/admin/professors/${profId}/password`, {
+      method: 'PATCH',
+      body: JSON.stringify({ password: newPassword }),
+    });
+    showToast(`Password updated for ${profName}.`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteProfessor(profId) {
+  if (!confirm('Delete this professor account?')) return;
+  try {
+    await api(`/api/admin/professors/${profId}`, { method: 'DELETE' });
+    showToast('Professor account deleted.');
+    await Promise.all([loadAdminProfessors(), loadOverview()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// --- Branches (Admin-managed registration dropdown) ---
+async function loadBranches() {
+  cachedBranches = await api('/api/branches');
+  renderBranchDropdown();
+  renderAdminBranches();
+}
+
+function renderBranchDropdown() {
+  const optionsHtml = !cachedBranches.length
+    ? '<option value="">No branches added yet</option>'
+    : '<option value="">Select branch / department...</option>' +
+      cachedBranches
+        .map((b) => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)}</option>`)
+        .join('');
+
+  for (const id of ['stuNewDept', 'profDept', 'editStuDept']) {
+    const select = document.getElementById(id);
+    if (!select) continue;
+    const currentVal = select.value;
+    select.innerHTML = optionsHtml;
+    if (currentVal) select.value = currentVal;
+  }
+
+  const subBranch = document.getElementById('newSubjectBranch');
+  if (subBranch) {
+    const currentVal = subBranch.value || 'All Branches';
+    subBranch.innerHTML =
+      '<option value="All Branches">All Branches (Common)</option>' +
+      cachedBranches
+        .map((b) => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name)}</option>`)
+        .join('');
+    subBranch.value = currentVal;
+  }
+}
+
+function renderAdminBranches() {
+  const container = document.getElementById('adminBranchesList');
+  if (!container) return;
+  if (!cachedBranches.length) {
+    container.innerHTML = '<p class="meta">No branches added yet.</p>';
+    return;
+  }
+  container.innerHTML = cachedBranches
+    .map(
+      (b) => `
+      <div class="summary-pill subject-pill">
+        <strong>${escapeHtml(b.name)}</strong>
+        <button type="button" class="btn btn-danger btn-sm" onclick="deleteBranch(${b.id})">Delete</button>
+      </div>`
+    )
+    .join('');
+}
+
+document.getElementById('addBranchForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/admin/branches', {
+      method: 'POST',
+      body: JSON.stringify({ name: document.getElementById('newBranchName').value }),
+    });
+    e.target.reset();
+    showToast('Branch added!');
+    loadBranches();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+async function deleteBranch(id) {
+  try {
+    await api(`/api/admin/branches/${id}`, { method: 'DELETE' });
+    showToast('Branch removed.');
+    loadBranches();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// --- Subjects (Admin + Student Feedback Filter) ---
+async function loadSubjects() {
+  cachedSubjects = await api('/api/subjects');
+  renderFeedbackSubjectDropdown();
+  renderAdminSubjects();
+}
+
+function renderFeedbackSubjectDropdown() {
+  const select = document.getElementById('fbSubject');
+  const note = document.getElementById('fbSemesterNote');
+  const submitBtn = document.querySelector('#feedbackForm button[type="submit"]');
+  if (!select) return;
+
+  if (!currentUser || currentUser.role !== 'student') {
+    select.innerHTML = '<option value="">Students only</option>';
+    return;
+  }
+
+  const currentSem = Number(currentUser.semester) || 1;
+  const studentBranch = currentUser.department || '';
+  if (note) {
+    note.textContent = `${studentBranch} · Subjects up to Semester ${currentSem}`;
+  }
+
+  const allowed = cachedSubjects.filter(
+    (s) =>
+      s.semester <= currentSem &&
+      (s.branch === 'All Branches' || s.branch === studentBranch)
+  );
+  if (!allowed.length) {
+    select.innerHTML = `<option value="">No subjects for ${escapeHtml(studentBranch)} (Sem 1–${currentSem}) yet</option>`;
+    select.disabled = true;
+    if (submitBtn) submitBtn.disabled = true;
+    return;
+  }
+
+  select.disabled = false;
+  if (submitBtn) submitBtn.disabled = false;
+  select.innerHTML =
+    '<option value="">Select a subject...</option>' +
+    allowed
+      .map(
+        (s) =>
+          `<option value="${s.id}">${escapeHtml(s.name)} (Sem ${s.semester} · ${escapeHtml(s.branch)})</option>`
+      )
+      .join('');
+}
+
+function renderAdminSubjects() {
+  const container = document.getElementById('adminSubjectsList');
+  if (!container) return;
+  if (!cachedSubjects.length) {
+    container.innerHTML = '<p class="meta">No subjects added yet. Use the form to add subjects by branch and semester.</p>';
+    return;
+  }
+  container.innerHTML = cachedSubjects
+    .map(
+      (s) => `
+      <div class="summary-pill subject-pill">
+        <div>
+          <span class="badge">${escapeHtml(s.branch || 'All Branches')}</span>
+          <span class="badge badge-timer">Sem ${s.semester}</span>
+          <strong style="display:block; margin-top:0.25rem">${escapeHtml(s.name)}</strong>
+        </div>
+        <button type="button" class="btn btn-danger btn-sm" onclick="deleteSubject(${s.id})">Delete</button>
+      </div>`
+    )
+    .join('');
+}
+
+document.getElementById('addSubjectForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/admin/subjects', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('newSubjectName').value,
+        branch: document.getElementById('newSubjectBranch').value,
+        semester: Number(document.getElementById('newSubjectSem').value),
+      }),
+    });
+    e.target.reset();
+    showToast('Subject added!');
+    loadSubjects();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+async function deleteSubject(id) {
+  try {
+    await api(`/api/admin/subjects/${id}`, { method: 'DELETE' });
+    showToast('Subject removed.');
+    loadSubjects();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function updateMySemester(sem) {
+  try {
+    await api('/api/profile/semester', {
+      method: 'PATCH',
+      body: JSON.stringify({ semester: Number(sem) }),
+    });
+    currentUser.semester = Number(sem);
+    showToast(`Semester updated to Semester ${sem}!`);
+    renderFeedbackSubjectDropdown();
+    loadProfile();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// --- Admin Moderation (View & delete any obscene doubts/reviews) ---
+async function loadModeration() {
+  if (!currentUser || currentUser.role !== 'admin') return;
+  const { doubts, feedback } = await api('/api/admin/moderation');
+
+  const dEl = document.getElementById('moderationDoubtsList');
+  dEl.innerHTML = doubts.length
+    ? doubts
+        .map(
+          (d) => `
+        <article class="card">
+          <div class="card-badges">
+            <span class="badge">${escapeHtml(d.subject)}</span>
+            ${d.resolved ? '<span class="badge badge-success">Archived</span>' : '<span class="badge badge-timer">Open</span>'}
+            ${d.is_anonymous ? '<span class="badge badge-anon">Posted Anonymously</span>' : ''}
+          </div>
+          <h4>${escapeHtml(d.title)}</h4>
+          <p class="meta">Author: ${escapeHtml(d.author_name)} (${escapeHtml(d.author_email)}) · ${escapeHtml(d.author_branch)}</p>
+          <p>${escapeHtml(d.body)}</p>
+          ${d.image_data ? `<img class="doubt-img" src="${escapeHtml(d.image_data)}" alt="Doubt attachment" />` : ''}
+          <button type="button" class="btn btn-danger btn-sm" style="margin-top:0.65rem" onclick="adminDeleteDoubt(${d.id})">Delete Doubt</button>
+        </article>`
+        )
+        .join('')
+    : '<div class="card"><p class="meta">No doubts posted yet.</p></div>';
+
+  const fEl = document.getElementById('moderationFeedbackList');
+  fEl.innerHTML = feedback.length
+    ? feedback
+        .map(
+          (f) => `
+        <article class="card">
+          <div class="card-badges">
+            <span class="badge">${escapeHtml(f.subject)}</span>
+            <span class="stars">${'★'.repeat(f.rating)}${'☆'.repeat(5 - f.rating)}</span>
+            ${f.is_anonymous ? '<span class="badge badge-anon">Posted Anonymously</span>' : ''}
+          </div>
+          <p class="meta">Author: ${escapeHtml(f.student_name)} (${escapeHtml(f.student_email)}) · ${escapeHtml(f.student_branch)}</p>
+          <p>${escapeHtml(f.comment)}</p>
+          <button type="button" class="btn btn-danger btn-sm" style="margin-top:0.65rem" onclick="adminDeleteFeedback(${f.id})">Delete Review</button>
+        </article>`
+        )
+        .join('')
+    : '<div class="card"><p class="meta">No reviews submitted yet.</p></div>';
+}
+
+async function adminDeleteDoubt(id) {
+  if (!confirm('Permanently delete this doubt as Admin?')) return;
+  try {
+    await api(`/api/admin/doubts/${id}`, { method: 'DELETE' });
+    showToast('Doubt deleted by Admin.');
+    await Promise.all([loadModeration(), loadDoubts(), loadOverview()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function adminDeleteFeedback(id) {
+  if (!confirm('Permanently delete this review as Admin?')) return;
+  try {
+    await api(`/api/admin/feedback/${id}`, { method: 'DELETE' });
+    showToast('Review deleted by Admin.');
+    await Promise.all([loadModeration(), loadFeedback(), loadOverview()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
 // --- Feedback ---
 async function loadFeedback() {
   const { summary, entries } = await api('/api/feedback');
@@ -507,7 +1316,7 @@ document.getElementById('feedbackForm').addEventListener('submit', async (e) => 
     await api('/api/feedback', {
       method: 'POST',
       body: JSON.stringify({
-        subject: document.getElementById('fbSubject').value,
+        subjectId: Number(document.getElementById('fbSubject').value),
         rating: document.getElementById('fbRating').value,
         comment: document.getElementById('fbComment').value,
         isAnonymous: document.getElementById('fbAnon').checked,
@@ -522,6 +1331,52 @@ document.getElementById('feedbackForm').addEventListener('submit', async (e) => 
   }
 });
 
+// --- Notifications ---
+async function loadNotifications() {
+  if (!currentUser) {
+    unreadNotifCount = 0;
+    return;
+  }
+  const { unreadCount } = await api('/api/notifications');
+  unreadNotifCount = unreadCount || 0;
+  renderAuthState();
+}
+
+async function markNotificationRead(id) {
+  try {
+    await api(`/api/notifications/${id}/read`, { method: 'PATCH' });
+    await Promise.all([loadNotifications(), loadProfile()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function markAllNotificationsRead() {
+  try {
+    await api('/api/notifications/read-all', { method: 'PATCH' });
+    showToast('All notifications marked read.');
+    await Promise.all([loadNotifications(), loadProfile()]);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function changeMyPassword(e) {
+  e.preventDefault();
+  const currentPassword = document.getElementById('cpCurrent').value;
+  const newPassword = document.getElementById('cpNew').value;
+  try {
+    await api('/api/profile/password', {
+      method: 'PATCH',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    e.target.reset();
+    showToast('Password changed successfully!');
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
 // --- Private Profile ---
 async function loadProfile() {
   const container = document.getElementById('profileContent');
@@ -531,24 +1386,198 @@ async function loadProfile() {
   }
 
   try {
-    const { user, doubts, answers } = await api('/api/profile/me');
-    const roleClass = user.role === 'professor' ? 'badge badge-prof' : 'badge';
+    const data = await api('/api/profile/me');
+    const { user } = data;
+    const roleClass =
+      user.role === 'admin'
+        ? 'badge badge-admin'
+        : user.role === 'professor'
+        ? 'badge badge-prof'
+        : 'badge';
+
+    // Dedicated Administration Profile (no doubt storage/doubts asked clutter)
+    if (data.isAdmin) {
+      const { adminStats, myAnnouncements, subjectsBySemester } = data;
+      container.innerHTML = `
+        <div class="card profile-hero">
+          <div style="flex:1; min-width:220px;">
+            <div class="card-badges">
+              <span class="${roleClass}">admin</span>
+              <span class="badge badge-anon">Private</span>
+            </div>
+            <h3>${escapeHtml(user.name)}</h3>
+            <p class="meta">${escapeHtml(user.email)} • ${escapeHtml(user.department)}</p>
+            <div class="card-actions-row">
+              <button class="btn btn-primary btn-sm" onclick="switchTab('admin')">Manage Authorities &amp; Subjects</button>
+              <button class="btn btn-secondary btn-sm" onclick="switchTab('announcements')">Post Announcement</button>
+              <button class="btn btn-secondary btn-sm" onclick="switchTab('feedback')">View Feedback</button>
+            </div>
+          </div>
+          <div class="profile-counts">
+            <div class="mini-stat"><strong>${adminStats.studentsCount}</strong><span>Students</span></div>
+            <div class="mini-stat"><strong>${adminStats.coordinatorsCount}</strong><span>Coordinators</span></div>
+            <div class="mini-stat"><strong>${adminStats.subjectsCount}</strong><span>Subjects</span></div>
+            <div class="mini-stat"><strong>${adminStats.announcementsCount}</strong><span>Announcements</span></div>
+          </div>
+        </div>
+
+        <form class="card form-card" onsubmit="changeMyPassword(event)">
+          <h3>Change Password</h3>
+          <div class="form-row">
+            <input type="password" id="cpCurrent" placeholder="Current password" required />
+            <input type="password" id="cpNew" placeholder="New password (min 6 chars)" required />
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Update Password</button>
+        </form>
+
+        <div class="profile-grid">
+          <div class="stack">
+            <h3>Announcements Posted by Admin</h3>
+            ${
+              myAnnouncements.length
+                ? myAnnouncements
+                    .map(
+                      (a) => `
+                <article class="card">
+                  <div class="card-badges">
+                    <span class="badge badge-announce">${escapeHtml(a.category)}</span>
+                    ${a.event_date ? `<span class="badge badge-timer">${escapeHtml(a.event_date)}</span>` : ''}
+                    ${a.venue ? `<span class="badge">${escapeHtml(a.venue)}</span>` : ''}
+                  </div>
+                  <h4>${escapeHtml(a.title)}</h4>
+                  <p style="margin-top:0.35rem">${escapeHtml(a.body)}</p>
+                  <button class="btn btn-danger btn-sm" style="margin-top:0.65rem" onclick="deleteAnnouncement(${a.id}); loadProfile();">Delete</button>
+                </article>`
+                    )
+                    .join('')
+                : '<div class="card"><p class="meta">No admin announcements posted yet.</p></div>'
+            }
+          </div>
+
+          <div class="stack">
+            <h3>Subjects Added by Semester</h3>
+            <div class="card">
+              ${
+                subjectsBySemester.length
+                  ? `<div class="summary-grid">${subjectsBySemester
+                      .map(
+                        (s) => `
+                    <div class="summary-pill">
+                      <strong>Semester ${s.semester}</strong>
+                      <p class="meta" style="margin:0.2rem 0 0">${s.count} subject(s)</p>
+                    </div>`
+                      )
+                      .join('')}</div>`
+                  : '<p class="meta">No subjects added yet. Go to Admin Panel to add subjects by semester.</p>'
+              }
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const { doubts, answers, notifications = [] } = data;
+    const unreadNotifications = notifications.filter((n) => !n.is_read).length;
+    unreadNotifCount = unreadNotifications;
+    renderAuthState();
+
+    const authorityBadge = user.authority
+      ? `<span class="badge badge-sports">${formatAuthority(user.authority)}</span>`
+      : '';
+
+    const notificationsSection = notifications.length
+      ? `
+        <div class="card notif-card">
+          <div class="notif-head">
+            <h3>Notifications ${unreadNotifications ? `<span class="badge badge-admin">${unreadNotifications} new</span>` : ''}</h3>
+            ${
+              unreadNotifications
+                ? `<button type="button" class="btn btn-secondary btn-sm" onclick="markAllNotificationsRead()">Mark all read</button>`
+                : ''
+            }
+          </div>
+          <div class="stack" style="margin-top:0.75rem; gap:0.65rem">
+            ${notifications
+              .map(
+                (n) => `
+              <div class="notif-item ${n.is_read ? '' : 'unread'}">
+                <div>
+                  <strong>${escapeHtml(n.title)}</strong>
+                  ${!n.is_read ? '<span class="badge badge-sports" style="margin-left:0.35rem">New</span>' : ''}
+                  <p class="meta" style="margin:0.2rem 0 0">${escapeHtml(n.message)}</p>
+                </div>
+                ${
+                  !n.is_read
+                    ? `<button type="button" class="btn btn-secondary btn-sm" onclick="markNotificationRead(${n.id})">Mark read</button>`
+                    : ''
+                }
+              </div>`
+              )
+              .join('')}
+          </div>
+        </div>`
+      : '';
+
+    const usedPct = Math.min(100, Math.round((doubts.length / MAX_DOUBTS_PER_USER) * 100));
+    const quotaClass =
+      doubts.length >= MAX_DOUBTS_PER_USER
+        ? 'quota-fill quota-full'
+        : doubts.length >= 20
+        ? 'quota-fill quota-warn'
+        : 'quota-fill';
 
     container.innerHTML = `
       <div class="card profile-hero">
-        <div>
+        <div style="flex:1; min-width:220px;">
           <div class="card-badges">
             <span class="${roleClass}">${escapeHtml(user.role)}</span>
-            <span class="badge badge-anon">🔒 Only visible to you</span>
+            ${authorityBadge}
+            ${user.role === 'student' ? `<span class="badge badge-timer">Semester ${user.semester || 1}</span>` : ''}
+            <span class="badge badge-anon">Private</span>
           </div>
           <h3>${escapeHtml(user.name)}</h3>
           <p class="meta">${escapeHtml(user.email)} • ${escapeHtml(user.department)}</p>
+          ${
+            user.role === 'student'
+              ? `
+            <div class="semester-picker-row">
+              <label for="profileSemSelect">Current Semester:</label>
+              <select id="profileSemSelect" onchange="updateMySemester(this.value)">
+                ${[1, 2, 3, 4, 5, 6, 7, 8]
+                  .map(
+                    (n) =>
+                      `<option value="${n}" ${Number(user.semester || 1) === n ? 'selected' : ''}>Semester ${n}</option>`
+                  )
+                  .join('')}
+              </select>
+            </div>`
+              : ''
+          }
+          <div class="quota-wrap">
+            <div class="quota-head">
+              <span>Saved doubts storage</span>
+              <strong>${doubts.length} / ${MAX_DOUBTS_PER_USER}</strong>
+            </div>
+            <div class="bar-bg"><div class="${quotaClass}" style="width:${usedPct}%"></div></div>
+          </div>
         </div>
         <div class="profile-counts">
-          <div class="mini-stat"><strong>${doubts.length}</strong><span>Doubts Asked</span></div>
+          <div class="mini-stat"><strong>${doubts.length} / ${MAX_DOUBTS_PER_USER}</strong><span>Doubts Saved</span></div>
           <div class="mini-stat"><strong>${answers.length}</strong><span>Answers Given</span></div>
         </div>
       </div>
+
+      ${notificationsSection}
+
+      <form class="card form-card" onsubmit="changeMyPassword(event)">
+        <h3>Change Password</h3>
+        <div class="form-row">
+          <input type="password" id="cpCurrent" placeholder="Current password" required />
+          <input type="password" id="cpNew" placeholder="New password (min 6 chars)" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">Update Password</button>
+      </form>
 
       <div class="profile-grid">
         <div class="stack">
@@ -614,11 +1643,14 @@ async function loadProfile() {
                 <h4>${escapeHtml(d.title)}</h4>
                 <p style="margin-top:0.35rem">${escapeHtml(d.body)}</p>
                 ${imageHtml}
-                ${
-                  !isResolved
-                    ? `<button class="btn btn-secondary btn-sm" style="margin-top:0.65rem" onclick="resolveDoubt(${d.id})">Mark Answered & Remove</button>`
-                    : ''
-                }
+                <div class="card-actions-row">
+                  ${
+                    !isResolved
+                      ? `<button class="btn btn-secondary btn-sm" onclick="resolveDoubt(${d.id})">Mark Answered & Remove</button>`
+                      : ''
+                  }
+                  <button class="btn btn-danger btn-sm" onclick="deleteDoubtPermanently(${d.id})">Delete Permanently</button>
+                </div>
                 <div class="answers">
                   <p class="answers-label">Answers (${d.answers ? d.answers.length : 0})</p>
                   ${answersHtml}
@@ -685,8 +1717,25 @@ async function loadProfile() {
 
 // --- Init ---
 async function refreshAll() {
-  const tasks = [loadOverview(), loadDoubts(), loadElections(), loadFeedback()];
-  if (currentUser) tasks.push(loadProfile());
+  const tasks = [
+    loadOverview(),
+    loadBranches(),
+    loadPositions(),
+    loadSubjects(),
+    loadAnnouncements(),
+    loadDoubts(),
+    loadElections(),
+    loadFeedback(),
+  ];
+  if (currentUser) {
+    tasks.push(loadProfile());
+    tasks.push(loadNotifications());
+  }
+  if (currentUser && currentUser.role === 'admin') {
+    tasks.push(loadAdminStudents());
+    tasks.push(loadAdminProfessors());
+    tasks.push(loadModeration());
+  }
   await Promise.all(tasks);
 }
 

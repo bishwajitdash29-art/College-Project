@@ -15,15 +15,63 @@
 <body>
   <header class="navbar">
     <div class="container nav-inner">
-      <div class="brand">Open<span>Campus</span></div>
-      <nav class="nav-links" aria-label="Main navigation">
-        <button class="nav-btn active" data-tab="home">Home</button>
-        <button class="nav-btn" data-tab="doubts">Doubts</button>
-        <button class="nav-btn" data-tab="elections">Senate Elections</button>
-        <button class="nav-btn" data-tab="feedback">Subject Feedback</button>
-      </nav>
+      <div class="nav-left">
+        <button
+          type="button"
+          id="menuToggleBtn"
+          class="menu-toggle"
+          aria-expanded="false"
+          aria-controls="appMenuDrawer"
+          aria-label="Open navigation menu"
+        >
+          <span class="menu-icon" aria-hidden="true">☰</span>
+          <span class="menu-label" id="currentTabLabel">Home</span>
+          <span class="menu-chevron" aria-hidden="true">▾</span>
+        </button>
+        <div class="brand" onclick="switchTab('home')" style="cursor:pointer">Open<span>Campus</span></div>
+      </div>
+
       <div id="authArea" class="auth-area"></div>
     </div>
+
+    <!-- Expandable Modern App Menu -->
+    <div id="appMenuBackdrop" class="menu-backdrop hidden"></div>
+    <nav id="appMenuDrawer" class="menu-drawer hidden" aria-label="Main navigation">
+      <div class="menu-drawer-head">
+        <span class="menu-drawer-title">Menu</span>
+        <button type="button" id="menuCloseBtn" class="menu-close" aria-label="Close menu">×</button>
+      </div>
+      <div class="menu-list">
+        <button class="nav-btn active" data-tab="home">
+          <span class="nav-ico">⌂</span>
+          <span class="nav-text"><strong>Home</strong><small>Campus snapshot</small></span>
+        </button>
+        <button class="nav-btn" data-tab="announcements">
+          <span class="nav-ico">↗</span>
+          <span class="nav-text"><strong>Announcements</strong><small>Sports & club notices</small></span>
+        </button>
+        <button class="nav-btn" data-tab="doubts">
+          <span class="nav-ico">?</span>
+          <span class="nav-text"><strong>Doubts</strong><small>Ask and solve together</small></span>
+        </button>
+        <button class="nav-btn" data-tab="elections">
+          <span class="nav-ico">✓</span>
+          <span class="nav-text"><strong>Senate Elections</strong><small>Cast your vote</small></span>
+        </button>
+        <button class="nav-btn" data-tab="feedback">
+          <span class="nav-ico">★</span>
+          <span class="nav-text"><strong>Subject Feedback</strong><small>Course ratings & notes</small></span>
+        </button>
+        <button class="nav-btn hidden" id="profileNavBtn" data-tab="profile">
+          <span class="nav-ico">●</span>
+          <span class="nav-text"><strong>My Profile</strong><small>Your activity & account</small></span>
+        </button>
+        <button class="nav-btn hidden" id="adminNavBtn" data-tab="admin">
+          <span class="nav-ico">⚙</span>
+          <span class="nav-text"><strong>Admin Panel</strong><small>Manage coordinators</small></span>
+        </button>
+      </div>
+    </nav>
   </header>
 
   <main class="container">
@@ -32,77 +80,111 @@
     <!-- HOME TAB -->
     <section id="tab-home" class="tab-panel active">
       <div class="hero card">
-        <span class="hero-pill">Unified Campus Platform</span>
-        <h1>Welcome to Open Campus</h1>
+        <span class="hero-pill">Student &amp; Faculty Hub</span>
+        <h1>Open Campus</h1>
         <p>
-          One unified portal for students and professors to collaborate on academic doubts,
-          run transparent student senate elections, and share honest subject feedback.
+          Ask subject doubts, catch up on sports and club events, vote in senate elections,
+          and leave honest course feedback—all in one place.
         </p>
         <div class="hero-actions" id="heroActions">
-          <button class="btn btn-primary" onclick="openAuthModal('register')">Create Account</button>
-          <button class="btn btn-secondary" onclick="openAuthModal('login')">Sign In</button>
+          <button class="btn btn-primary" onclick="openAuthModal('login')">Sign In</button>
         </div>
       </div>
 
       <div class="stats-grid" id="statsGrid">
-        <div class="stat card"><h3 id="statMembers">0</h3><p>Registered Members</p></div>
+        <div class="stat card"><h3 id="statMembers">0</h3><p>Members</p></div>
+        <div class="stat card"><h3 id="statAnnouncements">0</h3><p>Announcements</p></div>
         <div class="stat card"><h3 id="statDoubts">0</h3><p>Open Doubts</p></div>
-        <div class="stat card"><h3 id="statElections">0</h3><p>Active Senate Polls</p></div>
-        <div class="stat card"><h3 id="statFeedback">0</h3><p>Feedback Submitted</p></div>
+        <div class="stat card"><h3 id="statElections">0</h3><p>Active Polls</p></div>
+        <div class="stat card"><h3 id="statFeedback">0</h3><p>Reviews</p></div>
       </div>
 
       <div class="feature-grid">
         <div class="card feature-card feature-indigo">
-          <div class="feature-icon">🎓</div>
-          <h3>For Students</h3>
-          <p>Post subject doubts with screenshots, vote once per senate position, and submit anonymous course feedback.</p>
+          <h3>Students</h3>
+          <p>Post doubts with screenshots, vote in senate polls, and rate subjects anonymously if you prefer.</p>
         </div>
         <div class="card feature-card feature-amber">
-          <div class="feature-icon">👨‍🏫</div>
-          <h3>For Professors</h3>
-          <p>Answer and clear student doubts, launch senate election polls, and track real-time subject rating summaries.</p>
+          <h3>Professors</h3>
+          <p>Jump into student doubts, open senate ballots, and check how courses are landing this semester.</p>
         </div>
         <div class="card feature-card feature-teal">
-          <div class="feature-icon">🛡️</div>
-          <h3>Fair & Secure</h3>
-          <p>Password hashing, server-verified roles, anonymous posting, and database-enforced one-vote-per-student rules.</p>
+          <h3>Clubs &amp; Admin</h3>
+          <p>Sports coordinators post trials, matches, and deadlines. Admins assign roles to registered students.</p>
         </div>
+      </div>
+    </section>
+
+    <!-- ANNOUNCEMENTS TAB -->
+    <section id="tab-announcements" class="tab-panel">
+      <div class="section-header">
+        <h2>Announcements</h2>
+        <p class="section-subtitle">Matches, trials, fests, and deadlines straight from club coordinators.</p>
+      </div>
+
+      <div class="split-layout">
+        <form id="announcementForm" class="card form-card sticky-panel hidden">
+          <h3>New Announcement</h3>
+          <p class="meta">Coordinators &amp; admin</p>
+          <input type="text" id="annTitle" placeholder="Title (e.g. Inter-College Cricket Cup)" required />
+          <select id="annCategory">
+            <option value="Sports">Sports</option>
+            <option value="Tournament">Tournament</option>
+            <option value="Trials">Trials / Selection</option>
+            <option value="Club Event">Club Event</option>
+          </select>
+          <input type="text" id="annDate" placeholder="When? (e.g. 15 Jan, 4:00 PM)" />
+          <input type="text" id="annVenue" placeholder="Where? (e.g. Main Ground)" />
+          <textarea id="annBody" rows="4" placeholder="Add details, rules, or who to contact..." required></textarea>
+          <button type="submit" class="btn btn-primary btn-full">Post</button>
+        </form>
+
+        <div id="announcementsList" class="stack feed-column"></div>
       </div>
     </section>
 
     <!-- DOUBTS TAB -->
     <section id="tab-doubts" class="tab-panel">
       <div class="section-header">
-        <h2>Doubts Forum</h2>
-        <p class="section-subtitle">Ask questions with optional images, post anonymously, and clear solved doubts instantly.</p>
+        <h2>Doubts</h2>
+        <p class="section-subtitle">Stuck on a topic or assignment? Post it here before your timer runs out.</p>
       </div>
 
       <div class="split-layout">
+        <div id="doubtGuestPrompt" class="card guest-prompt sticky-panel hidden">
+          <div class="guest-icon">?</div>
+          <h3>Sign in to post</h3>
+          <p class="meta">Log in to ask a doubt, upload a screenshot, reply, or vote on answers.</p>
+          <div class="guest-actions">
+            <button type="button" class="btn btn-primary btn-full" onclick="openAuthModal('login', 'Sign in to ask or answer doubts.')">Sign In</button>
+          </div>
+        </div>
+
         <form id="doubtForm" class="card form-card sticky-panel hidden">
-          <h3>Ask a New Doubt</h3>
+          <h3>Ask a Doubt</h3>
           <input type="text" id="doubtSubject" placeholder="Subject (e.g. Data Structures)" required />
-          <input type="text" id="doubtTitle" placeholder="Short title" required />
-          <textarea id="doubtBody" rows="4" placeholder="Explain your doubt clearly..." required></textarea>
+          <input type="text" id="doubtTitle" placeholder="Title" required />
+          <textarea id="doubtBody" rows="4" placeholder="What are you stuck on?" required></textarea>
           <label class="file-dropzone">
-            <span class="file-drop-title">📎 Attach Question Image (optional)</span>
-            <span class="file-drop-hint">PNG, JPG, GIF, or WebP • Max 3 MB</span>
+            <span class="file-drop-title">Attach an image (optional)</span>
+            <span class="file-drop-hint">PNG, JPG, GIF, or WebP · Max 3 MB</span>
             <input type="file" id="doubtImage" accept="image/png,image/jpeg,image/gif,image/webp" />
           </label>
           <label class="field-label">
-            Auto-remove timer (30 mins – 2 days)
+            Keep open for
             <select id="doubtDuration" required>
               <option value="30">30 minutes</option>
               <option value="60">1 hour</option>
               <option value="180">3 hours</option>
               <option value="360">6 hours</option>
               <option value="720">12 hours</option>
-              <option value="1440">1 day (24 hours)</option>
-              <option value="2880" selected>2 days (48 hours max)</option>
+              <option value="1440">1 day</option>
+              <option value="2880" selected>2 days (max)</option>
             </select>
           </label>
           <label class="checkbox-label">
             <input type="checkbox" id="doubtAnon" />
-            Ask anonymously
+            Post anonymously
           </label>
           <button type="submit" class="btn btn-primary btn-full">Post Doubt</button>
         </form>
@@ -114,23 +196,23 @@
     <!-- ELECTIONS TAB -->
     <section id="tab-elections" class="tab-panel">
       <div class="section-header">
-        <h2>Student Senate Elections</h2>
-        <p class="section-subtitle">Transparent live results with one verified vote per student for each position.</p>
+        <h2>Senate Elections</h2>
+        <p class="section-subtitle">One vote per student for each open position. Counts update live.</p>
       </div>
 
       <div class="split-layout">
         <form id="electionForm" class="card form-card sticky-panel hidden">
-          <h3>Create Election Position</h3>
-          <p class="meta">Professor access only</p>
+          <h3>Start a Poll</h3>
+          <p class="meta">Faculty only</p>
           <input type="text" id="electionTitle" placeholder="Position (e.g. Senate President)" required />
-          <input type="text" id="electionDesc" placeholder="Short description (optional)" />
+          <input type="text" id="electionDesc" placeholder="Short note (optional)" />
           <textarea
             id="electionCandidates"
             rows="3"
-            placeholder="Candidate names separated by commas (e.g. Aarav, Priya, Rahul)"
+            placeholder="Candidates, separated by commas (e.g. Aarav, Priya, Rahul)"
             required
           ></textarea>
-          <button type="submit" class="btn btn-primary btn-full">Launch Election</button>
+          <button type="submit" class="btn btn-primary btn-full">Start Poll</button>
         </form>
 
         <div id="electionsList" class="stack feed-column"></div>
@@ -140,44 +222,249 @@
     <!-- FEEDBACK TAB -->
     <section id="tab-feedback" class="tab-panel">
       <div class="section-header">
-        <h2>Subject Feedback System</h2>
-        <p class="section-subtitle">Rate courses honestly and help improve teaching quality across campus.</p>
+        <h2>Subject Feedback</h2>
+        <p class="section-subtitle">Share what’s working in class and what could be better.</p>
       </div>
 
       <div class="split-layout">
         <form id="feedbackForm" class="card form-card sticky-panel hidden">
-          <h3>Submit Subject Feedback</h3>
-          <p class="meta">Student access only</p>
-          <input type="text" id="fbSubject" placeholder="Subject name (e.g. Operating Systems)" required />
-          <select id="fbRating" required>
-            <option value="5">★★★★★ — Excellent (5)</option>
-            <option value="4">★★★★☆ — Good (4)</option>
-            <option value="3">★★★☆☆ — Average (3)</option>
-            <option value="2">★★☆☆☆ — Needs Improvement (2)</option>
-            <option value="1">★☆☆☆☆ — Poor (1)</option>
+          <h3>Rate a Subject</h3>
+          <p class="meta" id="fbSemesterNote">Students only</p>
+          <select id="fbSubject" required>
+            <option value="">Select a subject...</option>
           </select>
-          <textarea id="fbComment" rows="4" placeholder="Share constructive feedback..." required></textarea>
+          <select id="fbRating" required>
+            <option value="5">5 / 5 — Great</option>
+            <option value="4">4 / 5 — Good</option>
+            <option value="3">3 / 5 — Okay</option>
+            <option value="2">2 / 5 — Needs work</option>
+            <option value="1">1 / 5 — Poor</option>
+          </select>
+          <textarea id="fbComment" rows="4" placeholder="Write your feedback..." required></textarea>
           <label class="checkbox-label">
             <input type="checkbox" id="fbAnon" checked />
-            Submit anonymously
+            Keep my name hidden
           </label>
-          <button type="submit" class="btn btn-primary btn-full">Submit Feedback</button>
+          <button type="submit" class="btn btn-primary btn-full">Send Feedback</button>
         </form>
 
         <div class="stack feed-column">
           <div class="card">
-            <h3>Average Ratings by Subject</h3>
+            <h3>Subject Averages</h3>
             <div id="feedbackSummary" class="summary-grid"></div>
           </div>
           <div id="feedbackList" class="stack"></div>
         </div>
       </div>
     </section>
+
+    <!-- ADMIN PANEL TAB (College Administration Only) -->
+    <section id="tab-admin" class="tab-panel">
+      <div class="section-header">
+        <h2>Admin Panel</h2>
+        <p class="section-subtitle">Manage coordinators, semester subjects, and branches.</p>
+      </div>
+
+      <div class="subtab-bar" role="tablist" aria-label="Admin sections">
+        <button type="button" class="subtab-btn active" data-admin-tab="students">Students &amp; Roles</button>
+        <button type="button" class="subtab-btn" data-admin-tab="professors">Professors</button>
+        <button type="button" class="subtab-btn" data-admin-tab="positions">Positions</button>
+        <button type="button" class="subtab-btn" data-admin-tab="subjects">Subjects</button>
+        <button type="button" class="subtab-btn" data-admin-tab="branches">Branches</button>
+        <button type="button" class="subtab-btn" data-admin-tab="moderation">Moderation</button>
+      </div>
+
+      <!-- ADMIN SUB-TAB 1: Students & Roles -->
+      <div id="admin-sub-students" class="admin-subpanel active">
+        <div class="stack">
+          <div class="admin-toolbar-grid">
+            <details class="card admin-accordion">
+              <summary>+ Add Student Account</summary>
+              <form id="createStudentForm" class="admin-inline-form">
+                <input type="text" id="stuNewName" placeholder="Full Name" required />
+                <select id="stuNewDept" required>
+                  <option value="">Select branch...</option>
+                </select>
+                <select id="stuNewSem" required>
+                  <option value="1">Semester 1</option>
+                  <option value="2">Semester 2</option>
+                  <option value="3">Semester 3</option>
+                  <option value="4">Semester 4</option>
+                  <option value="5">Semester 5</option>
+                  <option value="6">Semester 6</option>
+                  <option value="7">Semester 7</option>
+                  <option value="8">Semester 8</option>
+                </select>
+                <input type="email" id="stuNewEmail" placeholder="Login email / ID" required />
+                <input type="password" id="stuNewPassword" placeholder="Temp password (min 6)" required />
+                <button type="submit" class="btn btn-primary btn-full">Create Student</button>
+              </form>
+            </details>
+
+            <details class="card admin-accordion">
+              <summary>Assign Position by Email</summary>
+              <form id="assignAuthorityForm" class="admin-inline-form">
+                <input type="email" id="assignEmail" placeholder="Student or professor email" required />
+                <select id="assignRole"></select>
+                <button type="submit" class="btn btn-primary btn-full">Assign Position</button>
+              </form>
+            </details>
+          </div>
+
+          <div class="card admin-list-card">
+            <div class="card-head-inline">
+              <h3>Registered Students</h3>
+              <div class="filter-pills">
+                <button type="button" class="filter-pill active" data-student-filter="all">All</button>
+                <button type="button" class="filter-pill" data-student-filter="assigned">Assigned</button>
+              </div>
+            </div>
+            <div class="admin-inline-form" style="margin-top:0.75rem; padding-top:0; border-top:none;">
+              <input type="text" id="studentSearch" placeholder="Search name, email, or branch..." />
+              <select id="studentSemFilter">
+                <option value="all">All Semesters</option>
+                <option value="1">Semester 1</option>
+                <option value="2">Semester 2</option>
+                <option value="3">Semester 3</option>
+                <option value="4">Semester 4</option>
+                <option value="5">Semester 5</option>
+                <option value="6">Semester 6</option>
+                <option value="7">Semester 7</option>
+                <option value="8">Semester 8</option>
+              </select>
+            </div>
+          </div>
+          <div id="adminStudentsList" class="stack" style="gap:0.65rem"></div>
+        </div>
+      </div>
+
+      <!-- ADMIN SUB-TAB 2: Professors -->
+      <div id="admin-sub-professors" class="admin-subpanel">
+        <div class="split-layout">
+          <form id="createProfessorForm" class="card form-card sticky-panel">
+            <h3>Create Professor Account</h3>
+            <p class="meta">Only admin can create faculty logins</p>
+            <input type="text" id="profName" placeholder="Full Name (e.g. Dr. Rao)" required />
+            <select id="profDept" required>
+              <option value="">Select branch / department...</option>
+            </select>
+            <input type="email" id="profEmail" placeholder="Login email / ID" required />
+            <div class="password-wrap">
+              <input type="password" id="profPassword" placeholder="Password (min 6 chars)" required />
+              <button
+                type="button"
+                id="toggleProfPasswordBtn"
+                class="pw-toggle"
+                aria-label="Show password"
+                title="Show password"
+              >👁</button>
+            </div>
+            <button type="submit" class="btn btn-primary btn-full">Create Account</button>
+          </form>
+
+          <div class="stack feed-column">
+            <div class="card">
+              <h3>Registered Professors</h3>
+              <input type="text" id="profSearch" placeholder="Search name, email, or branch..." style="margin-top:0.7rem" />
+            </div>
+            <div id="adminProfessorsList" class="stack"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADMIN SUB-TAB: Positions -->
+      <div id="admin-sub-positions" class="admin-subpanel">
+        <div class="split-layout">
+          <form id="createPositionForm" class="card form-card sticky-panel">
+            <h3>Create Position</h3>
+            <p class="meta">Assign custom roles to students or professors</p>
+            <input type="text" id="newPositionName" placeholder="e.g. Cultural Head, Hostel Warden" required />
+            <label class="checkbox-label">
+              <input type="checkbox" id="newPositionCanAnnounce" checked />
+              Allow posting announcements
+            </label>
+            <button type="submit" class="btn btn-primary btn-full">Add Position</button>
+          </form>
+          <div class="stack feed-column">
+            <div class="card">
+              <h3>Available Positions</h3>
+              <div id="adminPositionsList" class="summary-grid" style="margin-top:0.75rem"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADMIN SUB-TAB 3: Subjects -->
+      <div id="admin-sub-subjects" class="admin-subpanel">
+        <div class="split-layout">
+          <form id="addSubjectForm" class="card form-card sticky-panel">
+            <h3>Add Subject</h3>
+            <p class="meta">Students review subjects in their branch up to their current semester</p>
+            <input type="text" id="newSubjectName" placeholder="Subject name (e.g. Operating Systems)" required />
+            <select id="newSubjectBranch" required>
+              <option value="All Branches">All Branches (Common)</option>
+            </select>
+            <select id="newSubjectSem" required>
+              <option value="1">Semester 1</option>
+              <option value="2">Semester 2</option>
+              <option value="3">Semester 3</option>
+              <option value="4">Semester 4</option>
+              <option value="5">Semester 5</option>
+              <option value="6">Semester 6</option>
+              <option value="7">Semester 7</option>
+              <option value="8">Semester 8</option>
+            </select>
+            <button type="submit" class="btn btn-primary btn-full">Add Subject</button>
+          </form>
+
+          <div class="stack feed-column">
+            <div class="card">
+              <h3>Subjects by Semester</h3>
+              <div id="adminSubjectsList" class="summary-grid" style="margin-top:0.75rem"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADMIN SUB-TAB 4: Branches -->
+      <div id="admin-sub-branches" class="admin-subpanel">
+        <div class="split-layout">
+          <form id="addBranchForm" class="card form-card sticky-panel">
+            <h3>Add Branch</h3>
+            <p class="meta">Shown in the registration dropdown</p>
+            <input type="text" id="newBranchName" placeholder="Branch name (e.g. Data Science)" required />
+            <button type="submit" class="btn btn-primary btn-full">Add Branch</button>
+          </form>
+
+          <div class="stack feed-column">
+            <div class="card">
+              <h3>Branches / Departments</h3>
+              <div id="adminBranchesList" class="summary-grid" style="margin-top:0.75rem"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ADMIN SUB-TAB 5: Moderation (Delete obscene doubts & reviews) -->
+      <div id="admin-sub-moderation" class="admin-subpanel">
+        <div class="profile-grid">
+          <div class="stack">
+            <h3>All Doubts (Open &amp; Archived)</h3>
+            <div id="moderationDoubtsList" class="stack"></div>
+          </div>
+          <div class="stack">
+            <h3>All Subject Reviews</h3>
+            <div id="moderationFeedbackList" class="stack"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- PROFILE TAB (Private: strictly visible only to logged-in user) -->
     <section id="tab-profile" class="tab-panel">
       <div class="section-header">
         <h2>My Profile</h2>
-        <p class="section-subtitle">🔒 Private dashboard — only you can view your details, asked doubts, and given answers.</p>
+        <p class="section-subtitle">Only you can see your account info, saved doubts, and replies.</p>
       </div>
       <div id="profileContent" class="stack"></div>
     </section>
@@ -188,25 +475,63 @@
     <div class="modal-card">
       <button class="modal-close" onclick="closeAuthModal()" aria-label="Close">×</button>
       <h2 id="authModalTitle">Sign In</h2>
+      <p id="authModalNotice" class="auth-notice hidden"></p>
 
       <form id="authForm" class="stack">
-        <div id="registerFields" class="stack hidden">
-          <input type="text" id="authName" placeholder="Full Name" />
-          <input type="text" id="authDept" placeholder="Department (e.g. Computer Science)" />
-          <select id="authRole">
-            <option value="student">Student</option>
-            <option value="professor">Professor</option>
-          </select>
-        </div>
         <input type="email" id="authEmail" placeholder="Campus Email" required />
-        <input type="password" id="authPassword" placeholder="Password (min 6 chars)" required />
+        <div class="password-wrap">
+          <input type="password" id="authPassword" placeholder="Password" required />
+          <button
+            type="button"
+            id="togglePasswordBtn"
+            class="pw-toggle"
+            aria-label="Show password"
+            title="Show password"
+          >👁</button>
+        </div>
         <button type="submit" class="btn btn-primary btn-full" id="authSubmitBtn">Sign In</button>
       </form>
 
-      <p class="modal-switch">
-        <span id="authSwitchText">New here?</span>
-        <button class="link-btn" id="authSwitchBtn" type="button">Create an account</button>
-      </p>
+      <p class="modal-switch">Accounts are issued by College Administration.</p>
+    </div>
+  </div>
+
+  <!-- EDIT STUDENT MODAL (Admin Only) -->
+  <div id="editStudentModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <button type="button" class="modal-close" onclick="closeEditStudentModal()" aria-label="Close">×</button>
+      <h2>Edit Student</h2>
+      <form id="editStudentForm" class="stack" style="margin-top:0.85rem">
+        <input type="hidden" id="editStuId" />
+        <label class="field-label">Full Name
+          <input type="text" id="editStuName" required />
+        </label>
+        <label class="field-label">Email / Login ID
+          <input type="email" id="editStuEmail" required />
+        </label>
+        <label class="field-label">Branch / Department
+          <select id="editStuDept" required></select>
+        </label>
+        <label class="field-label">Semester
+          <select id="editStuSem" required>
+            <option value="1">Semester 1</option>
+            <option value="2">Semester 2</option>
+            <option value="3">Semester 3</option>
+            <option value="4">Semester 4</option>
+            <option value="5">Semester 5</option>
+            <option value="6">Semester 6</option>
+            <option value="7">Semester 7</option>
+            <option value="8">Semester 8</option>
+          </select>
+        </label>
+        <label class="field-label">Position
+          <select id="editStuPosition"></select>
+        </label>
+        <label class="field-label">New Password (optional — leave blank to keep current)
+          <input type="password" id="editStuPassword" placeholder="Min 6 characters" />
+        </label>
+        <button type="submit" class="btn btn-primary btn-full">Save Changes</button>
+      </form>
     </div>
   </div>
 
