@@ -92,11 +92,22 @@
       </div>
 
       <div class="stats-grid" id="statsGrid">
-        <div class="stat card"><h3 id="statMembers">0</h3><p>Members</p></div>
-        <div class="stat card"><h3 id="statAnnouncements">0</h3><p>Announcements</p></div>
-        <div class="stat card"><h3 id="statDoubts">0</h3><p>Open Doubts</p></div>
-        <div class="stat card"><h3 id="statElections">0</h3><p>Active Polls</p></div>
-        <div class="stat card"><h3 id="statFeedback">0</h3><p>Reviews</p></div>
+        <button type="button" class="stat stat-tile tile-blue" onclick="switchTab('announcements')">
+          <h3 id="statAnnouncements">0</h3>
+          <p>Announcements →</p>
+        </button>
+        <button type="button" class="stat stat-tile tile-amber" onclick="switchTab('doubts')">
+          <h3 id="statDoubts">0</h3>
+          <p>Open Doubts →</p>
+        </button>
+        <button type="button" class="stat stat-tile tile-teal" onclick="switchTab('elections')">
+          <h3 id="statElections">0</h3>
+          <p>Active Polls →</p>
+        </button>
+        <button type="button" class="stat stat-tile tile-rose" onclick="switchTab('feedback')">
+          <h3 id="statFeedback">0</h3>
+          <p>Reviews →</p>
+        </button>
       </div>
 
       <div class="feature-grid">
@@ -106,11 +117,11 @@
         </div>
         <div class="card feature-card feature-amber">
           <h3>Professors</h3>
-          <p>Jump into student doubts, open senate ballots, and check how courses are landing this semester.</p>
+          <p>Jump into student doubts, answer questions, and check how courses are landing this semester.</p>
         </div>
         <div class="card feature-card feature-teal">
           <h3>Clubs &amp; Admin</h3>
-          <p>Sports coordinators post trials, matches, and deadlines. Admins assign roles to registered students.</p>
+          <p>Admin manages elections, accounts, and roles. Coordinators post trials, matches, and deadlines.</p>
         </div>
       </div>
     </section>
@@ -203,15 +214,19 @@
       <div class="split-layout">
         <form id="electionForm" class="card form-card sticky-panel hidden">
           <h3>Start a Poll</h3>
-          <p class="meta">Faculty only</p>
+          <p class="meta">Admin only</p>
           <input type="text" id="electionTitle" placeholder="Position (e.g. Senate President)" required />
           <input type="text" id="electionDesc" placeholder="Short note (optional)" />
-          <textarea
-            id="electionCandidates"
-            rows="3"
-            placeholder="Candidates, separated by commas (e.g. Aarav, Priya, Rahul)"
-            required
-          ></textarea>
+          <label class="field-label">
+            Select candidates from students (min 2)
+            <div style="display:flex; gap:0.45rem;">
+              <select id="electionCandidatePicker" style="flex:1;">
+                <option value="">Select a student...</option>
+              </select>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="addCandidateFromDropdown()">Add</button>
+            </div>
+          </label>
+          <div id="selectedCandidatesList" class="candidate-chips"></div>
           <button type="submit" class="btn btn-primary btn-full">Start Poll</button>
         </form>
 
@@ -320,7 +335,7 @@
               </div>
             </div>
             <div class="admin-inline-form" style="margin-top:0.75rem; padding-top:0; border-top:none;">
-              <input type="text" id="studentSearch" placeholder="Search name, email, or branch..." />
+              <input type="text" id="studentSearch" placeholder="Filter name, email, or branch..." />
               <select id="studentSemFilter">
                 <option value="all">All Semesters</option>
                 <option value="1">Semester 1</option>
@@ -333,6 +348,9 @@
                 <option value="8">Semester 8</option>
               </select>
             </div>
+            <select id="studentSelectDropdown" style="margin-top:0.65rem">
+              <option value="">Select a student to view details...</option>
+            </select>
           </div>
           <div id="adminStudentsList" class="stack" style="gap:0.65rem"></div>
         </div>
@@ -365,7 +383,10 @@
           <div class="stack feed-column">
             <div class="card">
               <h3>Registered Professors</h3>
-              <input type="text" id="profSearch" placeholder="Search name, email, or branch..." style="margin-top:0.7rem" />
+              <input type="text" id="profSearch" placeholder="Filter name, email, or branch..." style="margin-top:0.7rem" />
+              <select id="profSelectDropdown" style="margin-top:0.65rem">
+                <option value="">Select a professor to view details...</option>
+              </select>
             </div>
             <div id="adminProfessorsList" class="stack"></div>
           </div>
@@ -419,9 +440,28 @@
 
           <div class="stack feed-column">
             <div class="card">
-              <h3>Subjects by Semester</h3>
-              <div id="adminSubjectsList" class="summary-grid" style="margin-top:0.75rem"></div>
+              <h3>Subjects by Branch &amp; Semester</h3>
+              <div class="admin-inline-form" style="margin-top:0.7rem; padding-top:0; border-top:none;">
+                <select id="adminSubBranchFilter">
+                  <option value="all">All Branches</option>
+                </select>
+                <select id="adminSubSemFilter">
+                  <option value="all">All Semesters</option>
+                  <option value="1">Semester 1</option>
+                  <option value="2">Semester 2</option>
+                  <option value="3">Semester 3</option>
+                  <option value="4">Semester 4</option>
+                  <option value="5">Semester 5</option>
+                  <option value="6">Semester 6</option>
+                  <option value="7">Semester 7</option>
+                  <option value="8">Semester 8</option>
+                </select>
+              </div>
+              <select id="adminSubjectSelect" style="margin-top:0.65rem">
+                <option value="">Select a subject to view or delete...</option>
+              </select>
             </div>
+            <div id="adminSubjectsList" class="stack"></div>
           </div>
         </div>
       </div>
@@ -490,6 +530,29 @@
           >👁</button>
         </div>
         <button type="submit" class="btn btn-primary btn-full" id="authSubmitBtn">Sign In</button>
+        <p class="modal-switch" style="margin-top:0.35rem">
+          <button type="button" class="link-btn" onclick="showForgotPasswordView()">Forgot password?</button>
+        </p>
+      </form>
+
+      <!-- Self-service Forgot / Reset Password (6-digit OTP) -->
+      <form id="forgotForm" class="stack hidden">
+        <p class="meta" style="margin:0">Enter your campus email to generate a 6-digit reset code. In local demo mode, the code prints safely in your VS Code terminal instead of emailing external addresses.</p>
+        <input type="email" id="forgotEmail" placeholder="Campus Email" required />
+        <button type="submit" class="btn btn-primary btn-full">Send Reset Code</button>
+        <p class="modal-switch" style="margin-top:0.25rem">
+          <button type="button" class="link-btn" onclick="showLoginView()">Back to Sign In</button>
+        </p>
+      </form>
+
+      <form id="resetForm" class="stack hidden">
+        <p class="meta" id="resetNotice" style="margin:0"></p>
+        <input type="text" id="resetCode" placeholder="6-digit reset code" maxlength="6" required />
+        <input type="password" id="resetNewPassword" placeholder="New password (min 6 chars)" required />
+        <button type="submit" class="btn btn-primary btn-full">Reset Password</button>
+        <p class="modal-switch" style="margin-top:0.25rem">
+          <button type="button" class="link-btn" onclick="showLoginView()">Back to Sign In</button>
+        </p>
       </form>
 
       <p class="modal-switch">Accounts are issued by College Administration.</p>
@@ -527,10 +590,13 @@
         <label class="field-label">Position
           <select id="editStuPosition"></select>
         </label>
-        <label class="field-label">New Password (optional — leave blank to keep current)
-          <input type="password" id="editStuPassword" placeholder="Min 6 characters" />
-        </label>
+        <p class="meta" style="margin:0">For privacy, passwords cannot be changed by admin. Users can reset via Forgot Password.</p>
         <button type="submit" class="btn btn-primary btn-full">Save Changes</button>
+        <button
+          type="button"
+          class="btn btn-danger btn-full"
+          onclick="const id = Number(document.getElementById('editStuId').value); const n = document.getElementById('editStuName').value; closeEditStudentModal(); deleteStudentAccount(id, n);"
+        >Delete Student Account</button>
       </form>
     </div>
   </div>

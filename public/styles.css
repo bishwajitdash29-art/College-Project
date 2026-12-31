@@ -457,54 +457,53 @@ h3 {
   border: 1px solid rgba(255, 255, 255, 0.45);
 }
 
-/* Multi-colored Stats Grid */
+/* Compact 4-column Clickable Colored Stat Tiles */
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 1.15rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
   margin-bottom: 1.5rem;
 }
 
-.stat {
-  text-align: center;
+@media (max-width: 700px) {
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.stat-tile {
   border: none;
-  border-top: 5px solid var(--indigo);
-  padding: 1.5rem 1.25rem;
+  border-radius: 14px;
+  padding: 0.95rem 1rem;
+  text-align: left;
+  cursor: pointer;
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(20, 23, 43, 0.1);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
 }
 
-.stat:nth-child(1) {
-  border-top-color: var(--indigo);
-  background: linear-gradient(180deg, #eef2ff 0%, #ffffff 60%);
+.stat-tile:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 24px rgba(20, 23, 43, 0.16);
+  filter: brightness(1.03);
 }
-.stat:nth-child(1) h3 { color: var(--indigo); }
 
-.stat:nth-child(2) {
-  border-top-color: var(--amber);
-  background: linear-gradient(180deg, #fffbeb 0%, #ffffff 60%);
-}
-.stat:nth-child(2) h3 { color: var(--amber-dark); }
+.tile-blue { background: linear-gradient(135deg, #2563eb, #06b6d4); }
+.tile-amber { background: linear-gradient(135deg, #f59e0b, #ea580c); }
+.tile-teal { background: linear-gradient(135deg, #0d9488, #10b981); }
+.tile-rose { background: linear-gradient(135deg, #e11d48, #ec4899); }
 
-.stat:nth-child(3) {
-  border-top-color: var(--teal);
-  background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 60%);
-}
-.stat:nth-child(3) h3 { color: var(--teal); }
-
-.stat:nth-child(4) {
-  border-top-color: var(--rose);
-  background: linear-gradient(180deg, #fff1f2 0%, #ffffff 60%);
-}
-.stat:nth-child(4) h3 { color: var(--rose); }
-
-.stat h3 {
-  font-size: 2.5rem;
+.stat-tile h3 {
+  font-size: 1.65rem;
   font-weight: 800;
+  color: #fff;
+  line-height: 1.1;
   margin-bottom: 0.2rem;
 }
 
-.stat p {
-  color: var(--muted);
-  font-size: 0.88rem;
+.stat-tile p {
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 0.82rem;
   font-weight: 600;
 }
 
@@ -659,6 +658,43 @@ h3 {
 
 .data-table tbody tr:hover {
   background: #fafbff;
+}
+
+/* Search-first clickable student name list */
+.name-results-card {
+  padding: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.name-result-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.78rem 1rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.name-result-item:hover {
+  background: #f5f7ff;
+  border-color: rgba(79, 70, 229, 0.22);
+}
+
+.name-result-arrow {
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
 }
 #tab-doubts .card { border-left: 4px solid var(--amber); }
 #tab-elections .card { border-left: 4px solid var(--teal); }
@@ -1175,6 +1211,34 @@ textarea {
   border-color: rgba(37, 99, 235, 0.3);
 }
 
+.notif-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.72rem 1.1rem;
+  margin-bottom: 1.25rem;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, #eff6ff 0%, #f5f3ff 100%);
+  border: 1px solid rgba(79, 70, 229, 0.22);
+  box-shadow: 0 4px 14px rgba(79, 70, 229, 0.08);
+}
+
+.notif-bar-text {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+}
+
+.notif-bar-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
 #tab-profile .section-header h2 {
   color: var(--purple);
 }
@@ -1239,6 +1303,34 @@ textarea {
 /* Elections */
 .candidate-row {
   margin: 0.75rem 0;
+}
+
+.candidate-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-height: 28px;
+}
+
+.cand-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  background: #ccfbf1;
+  color: #0f766e;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.cand-chip button {
+  border: none;
+  background: none;
+  color: #0f766e;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .candidate-head {

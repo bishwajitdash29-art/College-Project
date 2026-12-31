@@ -1,6 +1,7 @@
 const express = require('express');
 const session = require('express-session');
 const bcrypt = require('bcryptjs');
+const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const path = require('path');
 
@@ -64,6 +65,16 @@ db.exec(`
     name TEXT UNIQUE NOT NULL,
     can_announce INTEGER DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS password_resets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    code_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
 
   CREATE TABLE IF NOT EXISTS branches (
@@ -139,6 +150,7 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     student_id INTEGER NOT NULL,
     subject TEXT NOT NULL,
+    branch TEXT DEFAULT '',
     rating INTEGER CHECK(rating BETWEEN 1 AND 5) NOT NULL,
     comment TEXT NOT NULL,
     is_anonymous INTEGER DEFAULT 1,
@@ -154,6 +166,14 @@ try { db.exec('ALTER TABLE doubts ADD COLUMN expires_at INTEGER;'); } catch (_) 
 try { db.exec('ALTER TABLE doubt_answers ADD COLUMN is_anonymous INTEGER DEFAULT 0;'); } catch (_) {}
 try { db.exec('ALTER TABLE users ADD COLUMN authority TEXT DEFAULT NULL;'); } catch (_) {}
 try { db.exec('ALTER TABLE users ADD COLUMN semester INTEGER DEFAULT 1;'); } catch (_) {}
+try { db.exec("ALTER TABLE feedback ADD COLUMN branch TEXT DEFAULT '';"); } catch (_) {}
+
+// Backfill any older feedback rows with their submitting student's branch
+db.exec(`
+  UPDATE feedback
+  SET branch = COALESCE((SELECT department FROM users WHERE users.id = feedback.student_id), '')
+  WHERE branch IS NULL OR branch = '';
+`);
 
 // Upgrade old subjects table to include branch column + UNIQUE(name, semester, branch)
 const subjectsTableSqlRow = db
@@ -438,39 +458,92 @@ app.post('/api/auth/logout', (req, res) => {
   req.session.destroy(() => res.json({ ok: true }));
 });
 
-function createNotification(userId, title, message) {
-  db.prepare('INSERT INTO notifications (user_id, title, message) VALUES (?, ?, ?)').run(
-    userId,
-    title,
-    message
-  );
-}
+// Notifications disabled/removed for simplicity
+function createNotification() {}
+function notifyAllStudentsAndProfs() {}
 
-// --- Notifications Routes (Strictly Self-Only via Session) ---
-app.get('/api/notifications', requireAuth, (req, res) => {
-  const userId = req.session.user.id;
-  const notifications = db
-    .prepare(
-      'SELECT id, title, message, is_read, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 30'
-    )
-    .all(userId);
-  const unreadCount = notifications.filter((n) => !n.is_read).length;
-  res.json({ notifications, unreadCount });
-});
-
-app.patch('/api/notifications/read-all', requireAuth, (req, res) => {
-  db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(req.session.user.id);
-  res.json({ ok: true });
-});
-
-app.patch('/api/notifications/:id/read', requireAuth, (req, res) => {
-  const id = Number(req.params.id);
-  const row = db.prepare('SELECT id, user_id FROM notifications WHERE id = ?').get(id);
-  if (!row || row.user_id !== req.session.user.id) {
-    return res.status(404).json({ error: 'Notification not found.' });
+// --- Self-Service Forgot / Reset Password (OTP Code, Safe Dev Preview) ---
+app.post('/api/auth/forgot-password', authLimiter, (req, res) => {
+  const { email } = req.body;
+  if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
   }
-  db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ?').run(id);
-  res.json({ ok: true });
+  const normalizedEmail = email.trim().toLowerCase();
+  const user = db.prepare('SELECT id, email FROM users WHERE email = ?').get(normalizedEmail);
+
+  // Always return a generic message so attackers cannot enumerate registered emails
+  const genericMsg =
+    'If an account exists for that email, a 6-digit reset code has been generated (valid for 10 minutes).';
+
+  if (user) {
+    // Invalidate any older unused codes for this user
+    db.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0').run(user.id);
+
+    const otp = String(crypto.randomInt(100000, 999999));
+    const codeHash = bcrypt.hashSync(otp, 10);
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+
+    db.prepare(
+      'INSERT INTO password_resets (user_id, code_hash, expires_at) VALUES (?, ?, ?)'
+    ).run(user.id, codeHash, expiresAt);
+
+    if (process.env.NODE_ENV !== 'production') {
+      // Safe demo mode: log OTP to server console instead of emailing random addresses
+      console.log(`\n[DEV EMAIL PREVIEW] Password reset code for ${user.email}: ${otp} (expires in 10 min)\n`);
+    }
+  }
+
+  res.json({
+    ok: true,
+    message:
+      process.env.NODE_ENV !== 'production'
+        ? `${genericMsg} (Demo mode: check your VS Code server terminal for the code.)`
+        : genericMsg,
+  });
+});
+
+app.post('/api/auth/reset-password', authLimiter, (req, res) => {
+  const { email, code, newPassword } = req.body;
+  if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
+  }
+  if (typeof code !== 'string' || !/^\d{6}$/.test(code.trim())) {
+    return res.status(400).json({ error: 'Enter the 6-digit reset code.' });
+  }
+  if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 128) {
+    return res.status(400).json({ error: 'New password must be 6–128 characters.' });
+  }
+
+  const user = db
+    .prepare('SELECT id FROM users WHERE email = ?')
+    .get(email.trim().toLowerCase());
+  if (!user) {
+    return res.status(400).json({ error: 'Invalid or expired reset code.' });
+  }
+
+  const resetRow = db
+    .prepare(
+      'SELECT * FROM password_resets WHERE user_id = ? AND used = 0 AND expires_at > ? ORDER BY created_at DESC LIMIT 1'
+    )
+    .get(user.id, Date.now());
+
+  if (!resetRow || !bcrypt.compareSync(code.trim(), resetRow.code_hash)) {
+    return res.status(400).json({ error: 'Invalid or expired reset code.' });
+  }
+
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE password_resets SET used = 1 WHERE id = ?').run(resetRow.id);
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
+      bcrypt.hashSync(newPassword, 10),
+      user.id
+    );
+    db.exec('COMMIT');
+    res.json({ ok: true, message: 'Password updated! You can now sign in.' });
+  } catch {
+    db.exec('ROLLBACK');
+    res.status(500).json({ error: 'Could not reset password.' });
+  }
 });
 
 // --- Self Password Change (Students, Professors & Admin) ---
@@ -668,15 +741,11 @@ app.delete('/api/admin/subjects/:id', requireRole('admin'), (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Student Self Semester Update ---
+// --- Student Self Semester Update (Disabled — Admin Only) ---
 app.patch('/api/profile/semester', requireRole('student'), (req, res) => {
-  const sem = Number(req.body.semester);
-  if (!Number.isInteger(sem) || sem < 1 || sem > 8) {
-    return res.status(400).json({ error: 'Semester must be between 1 and 8.' });
-  }
-  db.prepare('UPDATE users SET semester = ? WHERE id = ?').run(sem, req.session.user.id);
-  req.session.user.semester = sem;
-  res.json({ ok: true, semester: sem });
+  return res.status(403).json({
+    error: 'Only College Administration can update your semester.',
+  });
 });
 
 // --- Announcements Routes ---
@@ -726,6 +795,13 @@ app.post('/api/announcements', canPostAnnouncements, (req, res) => {
     )
     .run(req.session.user.id, title.trim(), cleanCategory, cleanDate, cleanVenue, body.trim());
 
+  const metaParts = [cleanCategory, cleanDate, cleanVenue].filter(Boolean).join(' · ');
+  notifyAllStudentsAndProfs(
+    req.session.user.id,
+    `New Announcement: ${title.trim()}`,
+    metaParts || 'Check the Announcements tab for details.'
+  );
+
   res.status(201).json({ id: info.lastInsertRowid });
 });
 
@@ -758,7 +834,7 @@ app.get('/api/admin/students', requireRole('admin'), (req, res) => {
 
 app.patch('/api/admin/students/:id', requireRole('admin'), (req, res) => {
   const studentId = Number(req.params.id);
-  const { name, email, department, semester, authority, newPassword } = req.body;
+  const { name, email, department, semester, authority } = req.body;
 
   const target = db
     .prepare("SELECT * FROM users WHERE id = ? AND role = 'student'")
@@ -795,17 +871,10 @@ app.patch('/api/admin/students/:id', requireRole('admin'), (req, res) => {
   }
   const nextAuthority = parsedPos.value;
 
-  let nextHash = target.password_hash;
-  if (typeof newPassword === 'string' && newPassword.length > 0) {
-    if (newPassword.length < 6 || newPassword.length > 128) {
-      return res.status(400).json({ error: 'New password must be 6–128 characters.' });
-    }
-    nextHash = bcrypt.hashSync(newPassword, 10);
-  }
-
+  // Privacy: admin cannot change a student's password (users reset via 6-digit email OTP)
   db.prepare(
-    'UPDATE users SET name = ?, email = ?, department = ?, semester = ?, authority = ?, password_hash = ? WHERE id = ?'
-  ).run(name.trim(), normalizedEmail, branchRow.name, sem, nextAuthority, nextHash, studentId);
+    'UPDATE users SET name = ?, email = ?, department = ?, semester = ?, authority = ? WHERE id = ?'
+  ).run(name.trim(), normalizedEmail, branchRow.name, sem, nextAuthority, studentId);
 
   if (target.authority !== nextAuthority) {
     if (nextAuthority) {
@@ -907,23 +976,7 @@ app.post('/api/admin/professors', requireRole('admin'), (req, res) => {
   });
 });
 
-app.patch('/api/admin/professors/:id/password', requireRole('admin'), (req, res) => {
-  const profId = Number(req.params.id);
-  const { password } = req.body;
-  if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
-    return res.status(400).json({ error: 'New password must be between 6 and 128 characters.' });
-  }
-  const target = db
-    .prepare('SELECT id, role FROM users WHERE id = ?')
-    .get(profId);
-  if (!target || target.role !== 'professor') {
-    return res.status(404).json({ error: 'Professor account not found.' });
-  }
-  const passwordHash = bcrypt.hashSync(password, 10);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, profId);
-  res.json({ ok: true });
-});
-
+// Privacy: admin cannot reset professor passwords; professors use self-service Forgot Password OTP.
 app.delete('/api/admin/professors/:id', requireRole('admin'), (req, res) => {
   const profId = Number(req.params.id);
   const target = db
@@ -1032,13 +1085,13 @@ app.post('/api/admin/assign-by-email', requireRole('admin'), (req, res) => {
 // --- Overview Route ---
 app.get('/api/overview', (req, res) => {
   cleanupExpiredDoubts();
-  const members = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
+  const solvedDoubts = db.prepare('SELECT COUNT(*) AS count FROM doubts WHERE resolved = 1').get().count;
   const openDoubts = db.prepare('SELECT COUNT(*) AS count FROM doubts WHERE resolved = 0').get().count;
   const elections = db.prepare('SELECT COUNT(*) AS count FROM election_positions').get().count;
   const feedbackCount = db.prepare('SELECT COUNT(*) AS count FROM feedback').get().count;
   const announcementsCount = db.prepare('SELECT COUNT(*) AS count FROM announcements').get().count;
 
-  res.json({ members, openDoubts, elections, feedbackCount, announcementsCount });
+  res.json({ solvedDoubts, openDoubts, elections, feedbackCount, announcementsCount });
 });
 
 // --- Private Profile Route (Strictly Self-Only via Session) ---
@@ -1136,13 +1189,7 @@ app.get('/api/profile/me', requireAuth, (req, res) => {
     `)
     .all(userId);
 
-  const notifications = db
-    .prepare(
-      'SELECT id, title, message, is_read, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 30'
-    )
-    .all(userId);
-
-  res.json({ user, doubts: myDoubts, answers: myAnswers, notifications });
+  res.json({ user, doubts: myDoubts, answers: myAnswers });
 });
 
 // --- Doubts Routes ---
@@ -1252,6 +1299,12 @@ app.post('/api/doubts', requireAuth, (req, res) => {
       expiresAt
     );
 
+  notifyAllStudentsAndProfs(
+    req.session.user.id,
+    `New Doubt: ${subject.trim()}`,
+    title.trim()
+  );
+
   res.status(201).json({ id: info.lastInsertRowid, expires_at: expiresAt });
 });
 
@@ -1350,8 +1403,11 @@ app.delete('/api/doubts/:id', requireAuth, (req, res) => {
   res.json({ ok: true, deleted: true });
 });
 
-// --- Senate Elections Routes ---
+// --- Senate Elections Routes (Login required to view status) ---
 app.get('/api/elections', (req, res) => {
+  if (!req.session.user) {
+    return res.json({ locked: true, elections: [] });
+  }
   const positions = db
     .prepare(`
       SELECT p.*, u.name AS creator_name
@@ -1370,7 +1426,7 @@ app.get('/api/elections', (req, res) => {
     ORDER BY votes DESC, c.name ASC
   `);
 
-  const userId = req.session.user ? req.session.user.id : null;
+  const userId = req.session.user.id;
   const userVoteStmt = db.prepare(
     'SELECT candidate_id FROM votes WHERE position_id = ? AND voter_id = ?'
   );
@@ -1378,7 +1434,7 @@ app.get('/api/elections', (req, res) => {
   const result = positions.map((p) => {
     const candidates = candidateStmt.all(p.id);
     const totalVotes = candidates.reduce((sum, c) => sum + c.votes, 0);
-    const myVote = userId ? userVoteStmt.get(p.id, userId) : null;
+    const myVote = userVoteStmt.get(p.id, userId);
     return {
       ...p,
       candidates,
@@ -1387,10 +1443,10 @@ app.get('/api/elections', (req, res) => {
     };
   });
 
-  res.json(result);
+  res.json({ locked: false, elections: result });
 });
 
-app.post('/api/elections', requireRole('professor'), (req, res) => {
+app.post('/api/elections', requireRole('admin'), (req, res) => {
   const { title, description, candidates } = req.body;
   const cleanCandidates = Array.isArray(candidates)
     ? candidates.map((c) => c.trim()).filter(Boolean)
@@ -1446,28 +1502,60 @@ app.post('/api/elections/:positionId/vote', requireRole('student'), (req, res) =
   }
 });
 
-// --- Subject Feedback Routes ---
+// --- Subject Feedback Routes (Branch-scoped visibility) ---
 app.get('/api/feedback', (req, res) => {
-  const summary = db
-    .prepare(`
-      SELECT subject, ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS total
-      FROM feedback
-      GROUP BY subject
-      ORDER BY subject ASC
-    `)
-    .all();
+  const user = req.session.user || null;
+  if (!user) {
+    return res.json({ summary: [], entries: [], locked: true });
+  }
 
-  const entries = db
-    .prepare(`
-      SELECT f.id, f.subject, f.rating, f.comment, f.is_anonymous, f.created_at,
-             CASE WHEN f.is_anonymous = 1 THEN 'Anonymous Student' ELSE u.name END AS student_name
-      FROM feedback f
-      JOIN users u ON f.student_id = u.id
-      ORDER BY f.created_at DESC
-    `)
-    .all();
+  let summary;
+  let entries;
+  if (user.role === 'admin') {
+    summary = db
+      .prepare(`
+        SELECT subject, branch, ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS total
+        FROM feedback
+        GROUP BY subject, branch
+        ORDER BY branch ASC, subject ASC
+      `)
+      .all();
 
-  res.json({ summary, entries });
+    entries = db
+      .prepare(`
+        SELECT f.id, f.subject, f.branch, f.rating, f.comment, f.is_anonymous, f.created_at,
+               CASE WHEN f.is_anonymous = 1 THEN 'Anonymous Student' ELSE u.name END AS student_name
+        FROM feedback f
+        JOIN users u ON f.student_id = u.id
+        ORDER BY f.created_at DESC
+      `)
+      .all();
+  } else {
+    // Students and professors only see feedback for their own branch
+    const userBranch = user.department || '';
+    summary = db
+      .prepare(`
+        SELECT subject, branch, ROUND(AVG(rating), 2) AS avg_rating, COUNT(*) AS total
+        FROM feedback
+        WHERE branch = ?
+        GROUP BY subject
+        ORDER BY subject ASC
+      `)
+      .all(userBranch);
+
+    entries = db
+      .prepare(`
+        SELECT f.id, f.subject, f.branch, f.rating, f.comment, f.is_anonymous, f.created_at,
+               CASE WHEN f.is_anonymous = 1 THEN 'Anonymous Student' ELSE u.name END AS student_name
+        FROM feedback f
+        JOIN users u ON f.student_id = u.id
+        WHERE f.branch = ?
+        ORDER BY f.created_at DESC
+      `)
+      .all(userBranch);
+  }
+
+  res.json({ summary, entries, locked: false, branch: user.role === 'admin' ? 'All Branches' : user.department });
 });
 
 // --- Admin Moderation Routes (View & delete any obscene doubts or reviews) ---
@@ -1546,8 +1634,15 @@ app.post('/api/feedback', requireRole('student'), (req, res) => {
   }
 
   db.prepare(
-    'INSERT INTO feedback (student_id, subject, rating, comment, is_anonymous) VALUES (?, ?, ?, ?, ?)'
-  ).run(req.session.user.id, subjectRow.name, numRating, comment.trim(), isAnonymous ? 1 : 0);
+    'INSERT INTO feedback (student_id, subject, branch, rating, comment, is_anonymous) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(
+    req.session.user.id,
+    subjectRow.name,
+    studentBranch,
+    numRating,
+    comment.trim(),
+    isAnonymous ? 1 : 0
+  );
 
   res.status(201).json({ ok: true });
 });
