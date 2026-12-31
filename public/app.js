@@ -345,7 +345,7 @@ async function replyDoubt(e, doubtId) {
       }),
     });
     showToast('Reply added!');
-    loadDoubts();
+    await Promise.all([loadDoubts(), loadProfile()]);
   } catch (err) {
     showToast(err.message, true);
   }
@@ -361,7 +361,7 @@ async function voteAnswer(answerId, value) {
       method: 'POST',
       body: JSON.stringify({ value }),
     });
-    loadDoubts();
+    await Promise.all([loadDoubts(), loadProfile()]);
   } catch (err) {
     showToast(err.message, true);
   }
@@ -370,15 +370,17 @@ async function voteAnswer(answerId, value) {
 async function resolveDoubt(doubtId) {
   try {
     await api(`/api/doubts/${doubtId}/resolve`, { method: 'PATCH' });
-    // Instantly remove the card from the DOM
+    // Instantly remove the card from both Doubts and Profile views
     const card = document.getElementById(`doubt-card-${doubtId}`);
     if (card) card.remove();
+    const profileCard = document.getElementById(`profile-doubt-card-${doubtId}`);
+    if (profileCard) profileCard.remove();
     const container = document.getElementById('doubtsList');
-    if (!container.children.length) {
+    if (container && !container.children.length) {
       container.innerHTML = '<div class="card"><p>No open doubts right now.</p></div>';
     }
     showToast('Marked as answered and removed!');
-    loadOverview();
+    await Promise.all([loadOverview(), loadProfile()]);
   } catch (err) {
     showToast(err.message, true);
   }
@@ -556,17 +558,83 @@ async function loadProfile() {
           ${
             doubts.length
               ? doubts
-                  .map(
-                    (d) => `
-              <article class="card">
+                  .map((d) => {
+                    const remaining = d.expires_at ? d.expires_at - Date.now() : null;
+                    const timerHtml =
+                      remaining !== null
+                        ? `<span class="badge badge-timer doubt-timer ${remaining < 30 * 60 * 1000 ? 'timer-urgent' : ''}" data-expires-at="${d.expires_at}">⏱ ${formatRemaining(remaining)}</span>`
+                        : '';
+                    const imageHtml = d.image_data
+                      ? `<img class="doubt-img" src="${escapeHtml(d.image_data)}" alt="Question attachment" />`
+                      : '';
+                    const answersHtml = d.answers && d.answers.length
+                      ? d.answers
+                          .map((a) => {
+                            const badgeCls =
+                              a.author_role === 'professor'
+                                ? 'badge badge-prof'
+                                : a.author_role === 'anonymous'
+                                ? 'badge badge-anon'
+                                : 'badge';
+                            return `
+                              <div class="answer-item">
+                                <div class="answer-head">
+                                  <div>
+                                    <strong>${escapeHtml(a.author_name)}</strong>
+                                    <span class="${badgeCls}">${escapeHtml(a.author_role)}</span>
+                                  </div>
+                                  <div class="vote-group">
+                                    <button
+                                      type="button"
+                                      class="vote-btn vote-up ${a.my_vote === 1 ? 'active' : ''}"
+                                      onclick="voteAnswer(${a.id}, 1)"
+                                      title="Upvote answer"
+                                    >▲ <span>${a.upvotes}</span></button>
+                                    <button
+                                      type="button"
+                                      class="vote-btn vote-down ${a.my_vote === -1 ? 'active' : ''}"
+                                      onclick="voteAnswer(${a.id}, -1)"
+                                      title="Downvote answer"
+                                    >▼ <span>${a.downvotes}</span></button>
+                                  </div>
+                                </div>
+                                <p>${escapeHtml(a.body)}</p>
+                              </div>`;
+                          })
+                          .join('')
+                      : '<p class="meta">No replies from others yet.</p>';
+
+                    return `
+              <article class="card" id="profile-doubt-card-${d.id}">
                 <div class="card-badges">
                   <span class="badge">${escapeHtml(d.subject)}</span>
                   ${d.is_anonymous ? '<span class="badge badge-anon">Posted Anonymously</span>' : ''}
+                  ${timerHtml}
                 </div>
                 <h4>${escapeHtml(d.title)}</h4>
                 <p style="margin-top:0.35rem">${escapeHtml(d.body)}</p>
-              </article>`
-                  )
+                ${imageHtml}
+                <button class="btn btn-secondary btn-sm" style="margin-top:0.65rem" onclick="resolveDoubt(${d.id})">Mark Answered & Remove</button>
+                <div class="answers">
+                  <p class="answers-label">Answers (${d.answers ? d.answers.length : 0})</p>
+                  ${answersHtml}
+                </div>
+                <form class="inline-reply" onsubmit="replyDoubt(event, ${d.id})">
+                  <input type="text" class="reply-text" placeholder="Add a follow-up reply..." required />
+                  <div class="reply-actions">
+                    ${
+                      d.is_anonymous
+                        ? `<label class="checkbox-label reply-anon">
+                            <input type="checkbox" class="reply-anon-check" checked />
+                            Reply anonymously
+                          </label>`
+                        : '<span></span>'
+                    }
+                    <button class="btn btn-primary btn-sm" type="submit">Reply</button>
+                  </div>
+                </form>
+              </article>`;
+                  })
                   .join('')
               : '<div class="card"><p class="meta">You have no active doubts right now.</p></div>'
           }
@@ -587,6 +655,7 @@ async function loadProfile() {
                 </div>
                 <p class="meta">On: ${escapeHtml(a.doubt_title)}</p>
                 <p>${escapeHtml(a.body)}</p>
+                <button class="btn btn-secondary btn-sm" style="margin-top:0.6rem" onclick="switchTab('doubts')">View in Doubts</button>
               </article>`
                   )
                   .join('')

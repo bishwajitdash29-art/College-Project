@@ -615,6 +615,13 @@ textarea {
   gap: 0.6rem;
 }
 
+.answers-label {
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
 .answer-item {
   background: linear-gradient(135deg, #f8fafc, #eef2ff);
   border-radius: var(--radius-sm);
