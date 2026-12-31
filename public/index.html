@@ -67,6 +67,16 @@
           <input type="text" id="doubtTitle" placeholder="Short title" required />
         </div>
         <textarea id="doubtBody" rows="3" placeholder="Explain your doubt clearly..." required></textarea>
+        <div class="form-row">
+          <label class="file-label">
+            Attach Question Image (optional, PNG/JPG/WebP, max 3 MB):
+            <input type="file" id="doubtImage" accept="image/png,image/jpeg,image/gif,image/webp" />
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="doubtAnon" />
+            Ask anonymously
+          </label>
+        </div>
         <button type="submit" class="btn btn-primary">Post Doubt</button>
       </form>
 

@@ -29,6 +29,8 @@ db.exec(`
     subject TEXT NOT NULL,
     title TEXT NOT NULL,
     body TEXT NOT NULL,
+    image_data TEXT,
+    is_anonymous INTEGER DEFAULT 0,
     resolved INTEGER DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (author_id) REFERENCES users(id)
@@ -39,6 +41,7 @@ db.exec(`
     doubt_id INTEGER NOT NULL,
     author_id INTEGER NOT NULL,
     body TEXT NOT NULL,
+    is_anonymous INTEGER DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (doubt_id) REFERENCES doubts(id) ON DELETE CASCADE,
     FOREIGN KEY (author_id) REFERENCES users(id)
@@ -84,8 +87,13 @@ db.exec(`
   );
 `);
 
+// --- Safe Migrations for Existing campus.db ---
+try { db.exec('ALTER TABLE doubts ADD COLUMN image_data TEXT;'); } catch (_) {}
+try { db.exec('ALTER TABLE doubts ADD COLUMN is_anonymous INTEGER DEFAULT 0;'); } catch (_) {}
+try { db.exec('ALTER TABLE doubt_answers ADD COLUMN is_anonymous INTEGER DEFAULT 0;'); } catch (_) {}
+
 // --- Middleware ---
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 app.use(
   session({
     secret: process.env.SESSION_SECRET || 'dev-change-this-secret-in-production',
@@ -200,17 +208,22 @@ app.get('/api/overview', (req, res) => {
 
 // --- Doubts Routes ---
 app.get('/api/doubts', (req, res) => {
+  const user = req.session.user || null;
   const doubts = db
     .prepare(`
-      SELECT d.*, u.name AS author_name, u.role AS author_role
+      SELECT d.id, d.author_id, d.subject, d.title, d.body, d.image_data, d.is_anonymous, d.created_at,
+             CASE WHEN d.is_anonymous = 1 THEN 'Anonymous User' ELSE u.name END AS author_name,
+             CASE WHEN d.is_anonymous = 1 THEN 'anonymous' ELSE u.role END AS author_role
       FROM doubts d
       JOIN users u ON d.author_id = u.id
-      ORDER BY d.resolved ASC, d.created_at DESC
+      ORDER BY d.created_at DESC
     `)
     .all();
 
   const answerStmt = db.prepare(`
-    SELECT a.*, u.name AS author_name, u.role AS author_role
+    SELECT a.id, a.doubt_id, a.body, a.is_anonymous, a.created_at,
+           CASE WHEN a.is_anonymous = 1 THEN 'Anonymous User' ELSE u.name END AS author_name,
+           CASE WHEN a.is_anonymous = 1 THEN 'anonymous' ELSE u.role END AS author_role
     FROM doubt_answers a
     JOIN users u ON a.author_id = u.id
     WHERE a.doubt_id = ?
@@ -218,7 +231,16 @@ app.get('/api/doubts', (req, res) => {
   `);
 
   const result = doubts.map((d) => ({
-    ...d,
+    id: d.id,
+    subject: d.subject,
+    title: d.title,
+    body: d.body,
+    image_data: d.image_data,
+    is_anonymous: d.is_anonymous,
+    created_at: d.created_at,
+    author_name: d.author_name,
+    author_role: d.author_role,
+    can_resolve: Boolean(user && (user.role === 'professor' || user.id === d.author_id)),
     answers: answerStmt.all(d.id),
   }));
 
@@ -226,19 +248,41 @@ app.get('/api/doubts', (req, res) => {
 });
 
 app.post('/api/doubts', requireAuth, (req, res) => {
-  const { subject, title, body } = req.body;
+  const { subject, title, body, imageData, isAnonymous } = req.body;
   if (!subject || !title || !body) {
     return res.status(400).json({ error: 'Subject, title, and details are required.' });
   }
+
+  let cleanImage = null;
+  if (imageData) {
+    const validPrefix = /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(imageData);
+    if (!validPrefix) {
+      return res.status(400).json({ error: 'Only PNG, JPG, GIF, or WebP images are allowed.' });
+    }
+    if (imageData.length > 4_000_000) {
+      return res.status(400).json({ error: 'Image is too large (max ~3 MB).' });
+    }
+    cleanImage = imageData;
+  }
+
   const info = db
-    .prepare('INSERT INTO doubts (author_id, subject, title, body) VALUES (?, ?, ?, ?)')
-    .run(req.session.user.id, subject.trim(), title.trim(), body.trim());
+    .prepare(
+      'INSERT INTO doubts (author_id, subject, title, body, image_data, is_anonymous) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    .run(
+      req.session.user.id,
+      subject.trim(),
+      title.trim(),
+      body.trim(),
+      cleanImage,
+      isAnonymous ? 1 : 0
+    );
 
   res.status(201).json({ id: info.lastInsertRowid });
 });
 
 app.post('/api/doubts/:id/answers', requireAuth, (req, res) => {
-  const { body } = req.body;
+  const { body, isAnonymous } = req.body;
   const doubtId = Number(req.params.id);
   if (!body || !body.trim()) {
     return res.status(400).json({ error: 'Answer cannot be empty.' });
@@ -249,11 +293,9 @@ app.post('/api/doubts/:id/answers', requireAuth, (req, res) => {
     return res.status(404).json({ error: 'Doubt not found.' });
   }
 
-  db.prepare('INSERT INTO doubt_answers (doubt_id, author_id, body) VALUES (?, ?, ?)').run(
-    doubtId,
-    req.session.user.id,
-    body.trim()
-  );
+  db.prepare(
+    'INSERT INTO doubt_answers (doubt_id, author_id, body, is_anonymous) VALUES (?, ?, ?, ?)'
+  ).run(doubtId, req.session.user.id, body.trim(), isAnonymous ? 1 : 0);
   res.status(201).json({ ok: true });
 });
 
@@ -264,10 +306,11 @@ app.patch('/api/doubts/:id/resolve', requireAuth, (req, res) => {
     return res.status(404).json({ error: 'Doubt not found.' });
   }
   if (req.session.user.role !== 'professor' && req.session.user.id !== doubt.author_id) {
-    return res.status(403).json({ error: 'Only the author or a professor can resolve this.' });
+    return res.status(403).json({ error: 'Only the author or a professor can mark this answered.' });
   }
-  db.prepare('UPDATE doubts SET resolved = 1 WHERE id = ?').run(doubtId);
-  res.json({ ok: true });
+  // Instantly remove the resolved/answered doubt (and its answers via ON DELETE CASCADE)
+  db.prepare('DELETE FROM doubts WHERE id = ?').run(doubtId);
+  res.json({ ok: true, deleted: true });
 });
 
 // --- Senate Elections Routes ---
