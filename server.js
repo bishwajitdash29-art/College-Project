@@ -310,14 +310,34 @@ app.get('/api/profile/me', requireAuth, (req, res) => {
     .prepare('SELECT id, name, email, role, department, created_at FROM users WHERE id = ?')
     .get(userId);
 
-  const myDoubts = db
+  const rawDoubts = db
     .prepare(`
-      SELECT id, subject, title, body, is_anonymous, expires_at, created_at
+      SELECT id, subject, title, body, image_data, is_anonymous, expires_at, created_at
       FROM doubts
       WHERE author_id = ?
       ORDER BY created_at DESC
     `)
     .all(userId);
+
+  const doubtAnswersStmt = db.prepare(`
+    SELECT a.id, a.doubt_id, a.body, a.is_anonymous, a.created_at,
+           CASE WHEN a.is_anonymous = 1 THEN 'Anonymous User' ELSE u.name END AS author_name,
+           CASE WHEN a.is_anonymous = 1 THEN 'anonymous' ELSE u.role END AS author_role,
+           COALESCE(SUM(CASE WHEN v.value = 1 THEN 1 ELSE 0 END), 0) AS upvotes,
+           COALESCE(SUM(CASE WHEN v.value = -1 THEN 1 ELSE 0 END), 0) AS downvotes,
+           COALESCE(MAX(CASE WHEN v.user_id = ? THEN v.value ELSE 0 END), 0) AS my_vote
+    FROM doubt_answers a
+    JOIN users u ON a.author_id = u.id
+    LEFT JOIN answer_votes v ON v.answer_id = a.id
+    WHERE a.doubt_id = ?
+    GROUP BY a.id
+    ORDER BY (upvotes - downvotes) DESC, a.created_at ASC
+  `);
+
+  const myDoubts = rawDoubts.map((d) => ({
+    ...d,
+    answers: doubtAnswersStmt.all(userId, d.id),
+  }));
 
   const myAnswers = db
     .prepare(`
