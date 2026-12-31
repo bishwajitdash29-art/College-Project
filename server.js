@@ -5,6 +5,10 @@ const { DatabaseSync } = require('node:sqlite');
 const path = require('path');
 
 const app = express();
+app.disable('x-powered-by');
+if (process.env.NODE_ENV === 'production') {
+  app.set('trust proxy', 1);
+}
 const PORT = process.env.PORT || 3000;
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'campus.db');
 
@@ -46,6 +50,16 @@ db.exec(`
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (doubt_id) REFERENCES doubts(id) ON DELETE CASCADE,
     FOREIGN KEY (author_id) REFERENCES users(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS answer_votes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    answer_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    value INTEGER CHECK(value IN (-1, 1)) NOT NULL,
+    UNIQUE(answer_id, user_id),
+    FOREIGN KEY (answer_id) REFERENCES doubt_answers(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id)
   );
 
   CREATE TABLE IF NOT EXISTS election_positions (
@@ -106,8 +120,63 @@ function cleanupExpiredDoubts() {
 // Periodically clear expired doubts every 30 seconds
 setInterval(cleanupExpiredDoubts, 30_000);
 
+// --- Security Headers (No External Dependencies) ---
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; base-uri 'self'; frame-ancestors 'none';"
+  );
+  next();
+});
+
+// --- Lightweight In-Memory Rate Limiter ---
+function createRateLimiter({ windowMs, max, message }) {
+  const hits = new Map();
+  setInterval(() => {
+    const now = Date.now();
+    for (const [ip, entry] of hits.entries()) {
+      if (now - entry.start > windowMs) hits.delete(ip);
+    }
+  }, windowMs).unref?.();
+
+  return (req, res, next) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const entry = hits.get(ip);
+    if (!entry || now - entry.start > windowMs) {
+      hits.set(ip, { count: 1, start: now });
+      return next();
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      return res.status(429).json({ error: message });
+    }
+    next();
+  };
+}
+
+const authLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  message: 'Too many login/register attempts. Please try again in 15 minutes.',
+});
+
+const apiLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 120,
+  message: 'Too many requests. Please slow down.',
+});
+
 // --- Middleware ---
 app.use(express.json({ limit: '5mb' }));
+app.use('/api', apiLimiter);
+if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET) {
+  console.warn('WARNING: SESSION_SECRET is not set! Set it in your host environment variables.');
+}
 app.use(
   session({
     secret: process.env.SESSION_SECRET || 'dev-change-this-secret-in-production',
@@ -115,11 +184,19 @@ app.use(
     saveUninitialized: false,
     cookie: {
       httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
       maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
     },
   })
 );
 app.use(express.static(path.join(__dirname, 'public')));
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isValidText(val, min = 1, max = 2000) {
+  return typeof val === 'string' && val.trim().length >= min && val.trim().length <= max;
+}
 
 function requireAuth(req, res, next) {
   if (!req.session.user) {
@@ -141,16 +218,19 @@ function requireRole(role) {
 }
 
 // --- Auth Routes ---
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', authLimiter, (req, res) => {
   const { name, email, password, role, department } = req.body;
-  if (!name || !email || !password || !role || !department) {
-    return res.status(400).json({ error: 'All fields are required.' });
+  if (!isValidText(name, 2, 80) || !isValidText(department, 2, 80)) {
+    return res.status(400).json({ error: 'Name and department must be 2–80 characters.' });
+  }
+  if (typeof email !== 'string' || !EMAIL_RE.test(email.trim()) || email.trim().length > 120) {
+    return res.status(400).json({ error: 'Please provide a valid email address.' });
   }
   if (!['student', 'professor'].includes(role)) {
     return res.status(400).json({ error: 'Invalid role.' });
   }
-  if (password.length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
+    return res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
   }
 
   const normalizedEmail = email.trim().toLowerCase();
@@ -177,9 +257,9 @@ app.post('/api/auth/register', (req, res) => {
   res.status(201).json({ user });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', authLimiter, (req, res) => {
   const { email, password } = req.body;
-  if (!email || !password) {
+  if (typeof email !== 'string' || typeof password !== 'string' || !email || !password || password.length > 128) {
     return res.status(400).json({ error: 'Email and password are required.' });
   }
 
@@ -221,10 +301,47 @@ app.get('/api/overview', (req, res) => {
   res.json({ members, openDoubts, elections, feedbackCount });
 });
 
+// --- Private Profile Route (Strictly Self-Only via Session) ---
+app.get('/api/profile/me', requireAuth, (req, res) => {
+  cleanupExpiredDoubts();
+  const userId = req.session.user.id;
+
+  const user = db
+    .prepare('SELECT id, name, email, role, department, created_at FROM users WHERE id = ?')
+    .get(userId);
+
+  const myDoubts = db
+    .prepare(`
+      SELECT id, subject, title, body, is_anonymous, expires_at, created_at
+      FROM doubts
+      WHERE author_id = ?
+      ORDER BY created_at DESC
+    `)
+    .all(userId);
+
+  const myAnswers = db
+    .prepare(`
+      SELECT a.id, a.body, a.is_anonymous, a.created_at,
+             d.title AS doubt_title, d.subject AS doubt_subject,
+             COALESCE(SUM(CASE WHEN v.value = 1 THEN 1 ELSE 0 END), 0) AS upvotes,
+             COALESCE(SUM(CASE WHEN v.value = -1 THEN 1 ELSE 0 END), 0) AS downvotes
+      FROM doubt_answers a
+      JOIN doubts d ON a.doubt_id = d.id
+      LEFT JOIN answer_votes v ON v.answer_id = a.id
+      WHERE a.author_id = ?
+      GROUP BY a.id
+      ORDER BY a.created_at DESC
+    `)
+    .all(userId);
+
+  res.json({ user, doubts: myDoubts, answers: myAnswers });
+});
+
 // --- Doubts Routes ---
 app.get('/api/doubts', (req, res) => {
   cleanupExpiredDoubts();
   const user = req.session.user || null;
+  const userId = user ? user.id : -1;
   const doubts = db
     .prepare(`
       SELECT d.id, d.author_id, d.subject, d.title, d.body, d.image_data, d.is_anonymous, d.expires_at, d.created_at,
@@ -239,11 +356,16 @@ app.get('/api/doubts', (req, res) => {
   const answerStmt = db.prepare(`
     SELECT a.id, a.doubt_id, a.body, a.is_anonymous, a.created_at,
            CASE WHEN a.is_anonymous = 1 THEN 'Anonymous User' ELSE u.name END AS author_name,
-           CASE WHEN a.is_anonymous = 1 THEN 'anonymous' ELSE u.role END AS author_role
+           CASE WHEN a.is_anonymous = 1 THEN 'anonymous' ELSE u.role END AS author_role,
+           COALESCE(SUM(CASE WHEN v.value = 1 THEN 1 ELSE 0 END), 0) AS upvotes,
+           COALESCE(SUM(CASE WHEN v.value = -1 THEN 1 ELSE 0 END), 0) AS downvotes,
+           COALESCE(MAX(CASE WHEN v.user_id = ? THEN v.value ELSE 0 END), 0) AS my_vote
     FROM doubt_answers a
     JOIN users u ON a.author_id = u.id
+    LEFT JOIN answer_votes v ON v.answer_id = a.id
     WHERE a.doubt_id = ?
-    ORDER BY a.created_at ASC
+    GROUP BY a.id
+    ORDER BY (upvotes - downvotes) DESC, a.created_at ASC
   `);
 
   const result = doubts.map((d) => {
@@ -262,7 +384,7 @@ app.get('/api/doubts', (req, res) => {
       is_author: isAuthor,
       // ONLY the asker of the doubt can mark it answered & remove it
       can_resolve: isAuthor,
-      answers: answerStmt.all(d.id),
+      answers: answerStmt.all(userId, d.id),
     };
   });
 
@@ -271,8 +393,10 @@ app.get('/api/doubts', (req, res) => {
 
 app.post('/api/doubts', requireAuth, (req, res) => {
   const { subject, title, body, imageData, isAnonymous, durationMinutes } = req.body;
-  if (!subject || !title || !body) {
-    return res.status(400).json({ error: 'Subject, title, and details are required.' });
+  if (!isValidText(subject, 2, 80) || !isValidText(title, 3, 140) || !isValidText(body, 5, 3000)) {
+    return res.status(400).json({
+      error: 'Subject (2–80 chars), title (3–140 chars), and details (5–3000 chars) are required.',
+    });
   }
 
   const parsedMinutes = durationMinutes !== undefined ? Number(durationMinutes) : 2880;
@@ -313,8 +437,8 @@ app.post('/api/doubts', requireAuth, (req, res) => {
 app.post('/api/doubts/:id/answers', requireAuth, (req, res) => {
   const { body, isAnonymous } = req.body;
   const doubtId = Number(req.params.id);
-  if (!body || !body.trim()) {
-    return res.status(400).json({ error: 'Answer cannot be empty.' });
+  if (!isValidText(body, 1, 2000)) {
+    return res.status(400).json({ error: 'Answer must be between 1 and 2000 characters.' });
   }
 
   const doubt = db.prepare('SELECT id, author_id, is_anonymous FROM doubts WHERE id = ?').get(doubtId);
@@ -330,6 +454,51 @@ app.post('/api/doubts/:id/answers', requireAuth, (req, res) => {
     'INSERT INTO doubt_answers (doubt_id, author_id, body, is_anonymous) VALUES (?, ?, ?, ?)'
   ).run(doubtId, req.session.user.id, body.trim(), finalAnon);
   res.status(201).json({ ok: true });
+});
+
+app.post('/api/answers/:id/vote', requireAuth, (req, res) => {
+  const answerId = Number(req.params.id);
+  const value = Number(req.body.value);
+  if (value !== 1 && value !== -1) {
+    return res.status(400).json({ error: 'Vote must be 1 (upvote) or -1 (downvote).' });
+  }
+
+  const answer = db.prepare('SELECT id FROM doubt_answers WHERE id = ?').get(answerId);
+  if (!answer) {
+    return res.status(404).json({ error: 'Answer not found.' });
+  }
+
+  const userId = req.session.user.id;
+  const existing = db
+    .prepare('SELECT value FROM answer_votes WHERE answer_id = ? AND user_id = ?')
+    .get(answerId, userId);
+
+  if (existing && existing.value === value) {
+    // Clicking the same button again toggles the vote off
+    db.prepare('DELETE FROM answer_votes WHERE answer_id = ? AND user_id = ?').run(
+      answerId,
+      userId
+    );
+  } else {
+    db.prepare(`
+      INSERT INTO answer_votes (answer_id, user_id, value)
+      VALUES (?, ?, ?)
+      ON CONFLICT(answer_id, user_id) DO UPDATE SET value = excluded.value
+    `).run(answerId, userId, value);
+  }
+
+  const counts = db
+    .prepare(`
+      SELECT
+        COALESCE(SUM(CASE WHEN value = 1 THEN 1 ELSE 0 END), 0) AS upvotes,
+        COALESCE(SUM(CASE WHEN value = -1 THEN 1 ELSE 0 END), 0) AS downvotes,
+        COALESCE(MAX(CASE WHEN user_id = ? THEN value ELSE 0 END), 0) AS my_vote
+      FROM answer_votes
+      WHERE answer_id = ?
+    `)
+    .get(userId, answerId);
+
+  res.json(counts);
 });
 
 app.patch('/api/doubts/:id/resolve', requireAuth, (req, res) => {
@@ -479,6 +648,15 @@ app.post('/api/feedback', requireRole('student'), (req, res) => {
   ).run(req.session.user.id, subject.trim(), numRating, comment.trim(), isAnonymous ? 1 : 0);
 
   res.status(201).json({ ok: true });
+});
+
+// --- Global Error Handler (Prevents Stack Trace Leaks) ---
+app.use((err, req, res, next) => {
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request payload is too large (max 5 MB).' });
+  }
+  console.error('Unhandled server error:', err.message);
+  res.status(500).json({ error: 'Internal server error.' });
 });
 
 // --- Start Server ---

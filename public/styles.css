@@ -622,6 +622,119 @@ textarea {
   font-size: 0.93rem;
 }
 
+.answer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.vote-group {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.vote-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.22rem 0.58rem;
+  border: 1px solid #d5dcf0;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.vote-btn:hover {
+  border-color: var(--indigo);
+  color: var(--text);
+}
+
+.vote-up.active {
+  background: #dcfce7;
+  border-color: #16a34a;
+  color: #15803d;
+}
+
+.vote-down.active {
+  background: #fee2e2;
+  border-color: #dc2626;
+  color: #b91c1c;
+}
+
+/* Profile Chip & Private Profile Page */
+.profile-chip {
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  padding: 0.4rem 0.85rem;
+  border-radius: 999px;
+  border: 1.5px solid rgba(124, 58, 237, 0.25);
+  background: linear-gradient(135deg, #eef2ff, #fdf2f8);
+  color: var(--text);
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.profile-chip:hover {
+  border-color: var(--purple);
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.18);
+  transform: translateY(-1px);
+}
+
+#tab-profile .section-header h2 {
+  color: var(--purple);
+}
+
+.profile-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+  border-left: 5px solid var(--purple);
+  background: linear-gradient(135deg, #f5f3ff 0%, #ffffff 60%);
+}
+
+.profile-counts {
+  display: flex;
+  gap: 0.85rem;
+}
+
+.mini-stat {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.65rem 1.1rem;
+  text-align: center;
+}
+
+.mini-stat strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  color: var(--purple);
+}
+
+.mini-stat span {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1.25rem;
+}
+
 .inline-reply {
   display: flex;
   flex-direction: column;

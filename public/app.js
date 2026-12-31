@@ -28,15 +28,19 @@ async function api(url, options = {}) {
   return data;
 }
 
+function switchTab(tabName) {
+  document.querySelectorAll('.nav-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === tabName);
+  });
+  document.querySelectorAll('.tab-panel').forEach((p) => {
+    p.classList.toggle('active', p.id === `tab-${tabName}`);
+  });
+  refreshAll();
+}
+
 // --- Tabs ---
 document.querySelectorAll('.nav-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
-    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
-    btn.classList.add('active');
-    document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
-    refreshAll();
-  });
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
 // --- Auth UI ---
@@ -114,7 +118,9 @@ function renderAuthState() {
     const roleClass = currentUser.role === 'professor' ? 'badge badge-prof' : 'badge';
     area.innerHTML = `
       <span class="${roleClass}">${escapeHtml(currentUser.role)}</span>
-      <strong>${escapeHtml(currentUser.name)}</strong>
+      <button class="profile-chip" onclick="switchTab('profile')" title="View My Private Profile">
+        👤 ${escapeHtml(currentUser.name)}
+      </button>
       <button class="btn btn-secondary btn-sm" onclick="logout()">Logout</button>
     `;
     heroActions.classList.add('hidden');
@@ -124,6 +130,9 @@ function renderAuthState() {
       <button class="btn btn-primary btn-sm" onclick="openAuthModal('register')">Register</button>
     `;
     heroActions.classList.remove('hidden');
+    if (document.getElementById('tab-profile').classList.contains('active')) {
+      switchTab('home');
+    }
   }
 
   document.getElementById('doubtForm').classList.toggle('hidden', !currentUser);
@@ -246,8 +255,26 @@ async function loadDoubts() {
                           : 'badge';
                       return `
                 <div class="answer-item">
-                  <strong>${escapeHtml(a.author_name)}</strong>
-                  <span class="${badgeCls}">${escapeHtml(a.author_role)}</span>
+                  <div class="answer-head">
+                    <div>
+                      <strong>${escapeHtml(a.author_name)}</strong>
+                      <span class="${badgeCls}">${escapeHtml(a.author_role)}</span>
+                    </div>
+                    <div class="vote-group">
+                      <button
+                        type="button"
+                        class="vote-btn vote-up ${a.my_vote === 1 ? 'active' : ''}"
+                        onclick="voteAnswer(${a.id}, 1)"
+                        title="Upvote answer"
+                      >▲ <span>${a.upvotes}</span></button>
+                      <button
+                        type="button"
+                        class="vote-btn vote-down ${a.my_vote === -1 ? 'active' : ''}"
+                        onclick="voteAnswer(${a.id}, -1)"
+                        title="Downvote answer"
+                      >▼ <span>${a.downvotes}</span></button>
+                    </div>
+                  </div>
                   <p>${escapeHtml(a.body)}</p>
                 </div>`;
                     })
@@ -318,6 +345,22 @@ async function replyDoubt(e, doubtId) {
       }),
     });
     showToast('Reply added!');
+    loadDoubts();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function voteAnswer(answerId, value) {
+  if (!currentUser) {
+    showToast('Please sign in to vote on answers.', true);
+    return;
+  }
+  try {
+    await api(`/api/answers/${answerId}/vote`, {
+      method: 'POST',
+      body: JSON.stringify({ value }),
+    });
     loadDoubts();
   } catch (err) {
     showToast(err.message, true);
@@ -479,9 +522,89 @@ document.getElementById('feedbackForm').addEventListener('submit', async (e) => 
   }
 });
 
+// --- Private Profile ---
+async function loadProfile() {
+  const container = document.getElementById('profileContent');
+  if (!currentUser) {
+    container.innerHTML = '<div class="card"><p>Sign in to view your private profile.</p></div>';
+    return;
+  }
+
+  try {
+    const { user, doubts, answers } = await api('/api/profile/me');
+    const roleClass = user.role === 'professor' ? 'badge badge-prof' : 'badge';
+
+    container.innerHTML = `
+      <div class="card profile-hero">
+        <div>
+          <div class="card-badges">
+            <span class="${roleClass}">${escapeHtml(user.role)}</span>
+            <span class="badge badge-anon">🔒 Only visible to you</span>
+          </div>
+          <h3>${escapeHtml(user.name)}</h3>
+          <p class="meta">${escapeHtml(user.email)} • ${escapeHtml(user.department)}</p>
+        </div>
+        <div class="profile-counts">
+          <div class="mini-stat"><strong>${doubts.length}</strong><span>Doubts Asked</span></div>
+          <div class="mini-stat"><strong>${answers.length}</strong><span>Answers Given</span></div>
+        </div>
+      </div>
+
+      <div class="profile-grid">
+        <div class="stack">
+          <h3>Doubts I Asked</h3>
+          ${
+            doubts.length
+              ? doubts
+                  .map(
+                    (d) => `
+              <article class="card">
+                <div class="card-badges">
+                  <span class="badge">${escapeHtml(d.subject)}</span>
+                  ${d.is_anonymous ? '<span class="badge badge-anon">Posted Anonymously</span>' : ''}
+                </div>
+                <h4>${escapeHtml(d.title)}</h4>
+                <p style="margin-top:0.35rem">${escapeHtml(d.body)}</p>
+              </article>`
+                  )
+                  .join('')
+              : '<div class="card"><p class="meta">You have no active doubts right now.</p></div>'
+          }
+        </div>
+
+        <div class="stack">
+          <h3>Answers I Gave</h3>
+          ${
+            answers.length
+              ? answers
+                  .map(
+                    (a) => `
+              <article class="card">
+                <div class="card-badges">
+                  <span class="badge">${escapeHtml(a.doubt_subject)}</span>
+                  ${a.is_anonymous ? '<span class="badge badge-anon">Answered Anonymously</span>' : ''}
+                  <span class="badge badge-success">▲ ${a.upvotes}  ▼ ${a.downvotes}</span>
+                </div>
+                <p class="meta">On: ${escapeHtml(a.doubt_title)}</p>
+                <p>${escapeHtml(a.body)}</p>
+              </article>`
+                  )
+                  .join('')
+              : '<div class="card"><p class="meta">You have not given any answers on open doubts yet.</p></div>'
+          }
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    container.innerHTML = `<div class="card"><p>${escapeHtml(err.message)}</p></div>`;
+  }
+}
+
 // --- Init ---
 async function refreshAll() {
-  await Promise.all([loadOverview(), loadDoubts(), loadElections(), loadFeedback()]);
+  const tasks = [loadOverview(), loadDoubts(), loadElections(), loadFeedback()];
+  if (currentUser) tasks.push(loadProfile());
+  await Promise.all(tasks);
 }
 
 (async function init() {
